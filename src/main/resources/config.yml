@@ -29,6 +29,9 @@ addon:
   # (NONE = only generate the pack; use the printed material + custom-model-data yourself).
   provider: NONE
   bbmodel-folder: bbmodels
+  # Also hand every cosmetic defined in plugins/CosmeticSkin/assets/<namespace>/items.yml
+  # (the default/demo packs) to the provider, not only .bbmodel imports.
+  export-existing-cosmetics: true
   # Vanilla material used for every shader cosmetic. Pick one NO other plugin uses,
   # so no item definition has to be shared. It never has to be obtainable normally.
   material: ECHO_SHARD

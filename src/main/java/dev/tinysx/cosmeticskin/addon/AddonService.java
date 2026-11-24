@@ -100,7 +100,23 @@ public final class AddonService {
    /** Step 2 (after the registry loads): allocate custom-model-data, scan for conflicts, build the request for the pack generator. */
    public AddonPackRequest planPack(CosmeticRegistry registry, BbModelImporter.Result imported, boolean shaderAvailable) throws IOException {
       Settings settings = this.settings();
-      if (!settings.enabled() || imported == null || imported.cosmetics().isEmpty()) {
+      if (!settings.enabled()) {
+         return null;
+      }
+      List<String> warnings = new ArrayList<>();
+      List<BbModelImporter.ImportedCosmetic> toExport = new ArrayList<>();
+      Set<String> importedIds = new HashSet<>();
+      if (imported != null) {
+         for (BbModelImporter.ImportedCosmetic cosmetic : imported.cosmetics()) {
+            toExport.add(cosmetic);
+            importedIds.add(cosmetic.id());
+         }
+      }
+      if (this.plugin.getConfig().getBoolean("addon.export-existing-cosmetics", true)) {
+         toExport.addAll(existingCosmetics(registry, importedIds, shaderAvailable, warnings));
+      }
+      if (toExport.isEmpty()) {
+         warnings.forEach(message -> this.log.warning("[addon] " + message));
          return null;
       }
       Optional<PackIntegration.Plan> plan = this.integrationPlan(settings);
@@ -110,8 +126,7 @@ public final class AddonService {
       Set<Integer> taken = ItemDefinitionWriter.thresholds(existing.orElse(null));
 
       CmdAllocator allocator = new CmdAllocator(this.data().resolve("addon-cmd.properties"), settings.cmdStart());
-      List<String> warnings = new ArrayList<>();
-      List<AddonEntry> entries = AddonPlanner.plan(imported.cosmetics(), id -> skinIds(registry, id, shaderAvailable), settings.material(), allocator, taken, warnings);
+      List<AddonEntry> entries = AddonPlanner.plan(toExport, id -> skinIds(registry, id, shaderAvailable), settings.material(), allocator, taken, warnings);
       allocator.save();
       warnings.forEach(message -> this.log.warning("[addon] " + message));
 
@@ -171,6 +186,45 @@ public final class AddonService {
          .filter(name -> Bukkit.getPluginManager().isPluginEnabled(name))
          .collect(Collectors.toSet());
       return PackIntegration.choose(this.pluginsDirectory(), enabled, settings.integrationTarget());
+   }
+
+   /**
+    * Cosmetics defined by hand in plugins/CosmeticSkin/assets/&lt;namespace&gt;/items.yml (not imported from a .bbmodel). They become provider items
+    * too, so the demo/default packs show up in HMCCosmetics/CosmeticsCore without a .bbmodel. Needs at least one skin and a slot the providers know.
+    */
+   private static List<BbModelImporter.ImportedCosmetic> existingCosmetics(
+      CosmeticRegistry registry, Set<String> skip, boolean shaderAvailable, List<String> warnings
+   ) {
+      List<BbModelImporter.ImportedCosmetic> result = new ArrayList<>();
+      for (CosmeticDefinition cosmetic : registry.all()) {
+         if (skip.contains(cosmetic.id())) {
+            continue;
+         }
+         AddonSlot slot = switch (cosmetic.type()) {
+            case HAT -> AddonSlot.HAT;
+            case BACKPACK -> AddonSlot.BACKPACK;
+            case BALLOON -> AddonSlot.BALLOON;
+            case OFF_HAND -> AddonSlot.OFFHAND;
+            default -> null;
+         };
+         if (slot == null) {
+            warnings.add("Existing cosmetic '" + cosmetic.id() + "' has type " + cosmetic.type() + ", which HMC/CosmeticsCore cannot wear here; not exported.");
+            continue;
+         }
+         List<String> variants = new ArrayList<>();
+         for (SkinDefinition skin : cosmetic.skins()) {
+            if (shaderAvailable || !skin.procedural()) {
+               variants.add(skin.id());
+            }
+         }
+         if (variants.isEmpty()) {
+            warnings.add("Existing cosmetic '" + cosmetic.id() + "' has no usable skin (needs a 'skin' texture slot); not exported.");
+            continue;
+         }
+         String permission = cosmetic.permission() == null ? "" : cosmetic.permission();
+         result.add(new BbModelImporter.ImportedCosmetic(cosmetic.id(), cosmetic.namespace(), cosmetic.displayName(), slot, permission, variants, null));
+      }
+      return result;
    }
 
    private static Set<String> skinIds(CosmeticRegistry registry, String cosmeticId, boolean shaderAvailable) {
