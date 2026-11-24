@@ -38,6 +38,7 @@ public final class CosmeticSkinPlugin extends JavaPlugin implements Listener, Ta
    private volatile CosmeticRegistry registry;
    private volatile PackBuildResult currentPack;
    private PackHttpServer httpServer;
+   private volatile boolean hostFailed;
    private CosmeticItemFactory itemFactory;
    private UUID currentPackId;
    private final AddonService addon = new AddonService(this);
@@ -268,7 +269,16 @@ public final class CosmeticSkinPlugin extends JavaPlugin implements Listener, Ta
       if (this.packDeliveredByAnotherPlugin) {
          this.stopHttpServer();
       } else {
-         this.restartHttpServer(builtPack);
+         this.hostFailed = false;
+         try {
+            this.restartHttpServer(builtPack);
+         } catch (IOException | RuntimeException hostFailure) {
+            this.hostFailed = true;
+            // The pack is built either way; a busy port must not take the whole plugin down.
+            this.getLogger().warning("Could not start the built-in pack web server on port " + this.getConfig().getInt("http.port", 8163) + " ("
+               + hostFailure.getMessage() + "). Players will not receive the pack from CosmeticSkin until you change http.port, "
+               + "or set http.enabled: false if another plugin (ItemsAdder, Nexo, Oraxen, another server) hosts your pack.");
+         }
       }
       this.registry = loadedRegistry;
       this.currentPack = builtPack;
@@ -398,7 +408,7 @@ public final class CosmeticSkinPlugin extends JavaPlugin implements Listener, Ta
    }
 
    private void sendPack(Player player) {
-      if (this.currentPack != null && !this.packDeliveredByAnotherPlugin) {
+      if (this.currentPack != null && !this.packDeliveredByAnotherPlugin && !this.hostFailed) {
          String url = this.getConfig().getString("http.public-url", "");
          if (url != null && !url.isBlank()) {
             boolean force = this.getConfig().getBoolean("resource-pack.force", true);
@@ -550,6 +560,9 @@ public final class CosmeticSkinPlugin extends JavaPlugin implements Listener, Ta
    }
 
    public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
+      if (this.registry == null) {
+         return List.of();
+      }
       if (args.length == 1) {
          return this.filter(List.of("give", "validate", "reload"), args[0]);
       } else if (args[0].equalsIgnoreCase("give")) {
