@@ -1,0 +1,7 @@
+items:
+  witch_hat:
+    material: PAPER
+    custom-model-data: 10000
+    display-name: "Witch Hat"
+    model: witch_hat.json
+    slot: HEAD

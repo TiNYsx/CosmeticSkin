@@ -1,0 +1,9 @@
+.gradle/
+build/
+.idea/
+*.iml
+run/
+# big binaries: never commit these again
+*.jar
+*.jar.dis
+reference/

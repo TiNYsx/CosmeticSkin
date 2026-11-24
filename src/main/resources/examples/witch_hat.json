@@ -1,0 +1,59 @@
+{
+  "textures": {
+    "skin": "cosmeticskin:item/placeholder",
+    "particle": "#skin"
+  },
+  "elements": [
+    {
+      "from": [2, 7, 2],
+      "to": [14, 9, 14],
+      "faces": {
+        "north": {"uv": [2, 7, 14, 9], "texture": "#skin"},
+        "east":  {"uv": [2, 7, 14, 9], "texture": "#skin"},
+        "south": {"uv": [2, 7, 14, 9], "texture": "#skin"},
+        "west":  {"uv": [2, 7, 14, 9], "texture": "#skin"},
+        "up":    {"uv": [2, 2, 14, 14], "texture": "#skin"},
+        "down":  {"uv": [2, 2, 14, 14], "texture": "#skin"}
+      }
+    },
+    {
+      "from": [4, 9, 4],
+      "to": [12, 13, 12],
+      "faces": {
+        "north": {"uv": [4, 4, 12, 8], "texture": "#skin"},
+        "east":  {"uv": [4, 4, 12, 8], "texture": "#skin"},
+        "south": {"uv": [4, 4, 12, 8], "texture": "#skin"},
+        "west":  {"uv": [4, 4, 12, 8], "texture": "#skin"},
+        "up":    {"uv": [4, 4, 12, 12], "texture": "#skin"},
+        "down":  {"uv": [4, 4, 12, 12], "texture": "#skin"}
+      }
+    },
+    {
+      "from": [5, 13, 5],
+      "to": [11, 16, 11],
+      "faces": {
+        "north": {"uv": [5, 1, 11, 4], "texture": "#skin"},
+        "east":  {"uv": [5, 1, 11, 4], "texture": "#skin"},
+        "south": {"uv": [5, 1, 11, 4], "texture": "#skin"},
+        "west":  {"uv": [5, 1, 11, 4], "texture": "#skin"},
+        "up":    {"uv": [5, 5, 11, 11], "texture": "#skin"},
+        "down":  {"uv": [5, 5, 11, 11], "texture": "#skin"}
+      }
+    }
+  ],
+  "display": {
+    "head": {
+      "translation": [0, 7, 0],
+      "scale": [1.35, 1.35, 1.35]
+    },
+    "gui": {
+      "rotation": [25, 225, 0],
+      "translation": [0, 1, 0],
+      "scale": [0.9, 0.9, 0.9]
+    },
+    "ground": {
+      "translation": [0, 3, 0],
+      "scale": [0.5, 0.5, 0.5]
+    }
+  }
+}

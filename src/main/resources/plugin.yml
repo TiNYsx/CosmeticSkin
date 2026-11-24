@@ -1,0 +1,20 @@
+name: CosmeticSkin
+version: '${version}'
+main: dev.tinysx.cosmeticskin.CosmeticSkinPlugin
+api-version: '1.21'
+folia-supported: true
+description: 'Add-on for HMCCosmetics and CosmeticsCore. Turns bbmodel files into models, shader skins and a resource pack.'
+author: tinysx
+softdepend: [HMCCosmetics, CosmeticsCore, Nexo, Oraxen, ItemsAdder]
+commands:
+  cosmeticskin:
+    description: Reload, validate or give CosmeticSkin cosmetics.
+    usage: /cosmeticskin <give|validate|reload>
+    aliases: [cskin]
+permissions:
+  cosmeticskin.reload:
+    description: Regenerate and resend the CosmeticSkin resource pack.
+    default: op
+  cosmeticskin.give:
+    description: Give a configured cosmetic skin.
+    default: op

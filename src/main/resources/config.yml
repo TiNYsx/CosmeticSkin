@@ -1,0 +1,52 @@
+config-version: 3
+
+# The built-in web server serves the generated zip to Minecraft clients.
+# Change public-url to an address every player can reach. 127.0.0.1 only works
+# when the client and server are on the same computer.
+http:
+  enabled: true
+  bind-address: 0.0.0.0
+  port: 8163
+  public-url: "http://127.0.0.1:8163/CosmeticSkin.zip"
+
+resource-pack:
+  force: true
+  send-on-join: true
+  prompt: "CosmeticSkin needs its generated resource pack."
+
+# Leave at 0 to detect it from the server version. This can be used as an
+# escape hatch for a newer Minecraft version before the plugin is updated.
+pack-format-override: 0
+
+# ---------------------------------------------------------------------------
+# ADDON MODE: use CosmeticSkin as the shader/pack back end for another
+# cosmetics plugin. Drop Blockbench .bbmodel files into plugins/CosmeticSkin/bbmodels/
+# (one sub-folder per pack is optional) and everything below happens automatically.
+# ---------------------------------------------------------------------------
+addon:
+  enabled: false
+  # Which cosmetics plugin hands the items to players: HMC, COSMETICSCORE, or NONE
+  # (NONE = only generate the pack; use the printed material + custom-model-data yourself).
+  provider: NONE
+  bbmodel-folder: bbmodels
+  # Vanilla material used for every shader cosmetic. Pick one NO other plugin uses,
+  # so no item definition has to be shared. It never has to be obtainable normally.
+  material: ECHO_SHARD
+  # First custom-model-data number to hand out. Numbers are remembered in addon-cmd.properties.
+  cmd-start: 7700000
+  # Rebuild automatically when a .bbmodel is added or changed. 0 disables.
+  watch-interval-seconds: 10
+  # Console command that makes the provider re-read its config. Empty = built-in default
+  # (HMC: "cosmetic reload", CosmeticsCore: "cosmeticsconfig reload"); "none" disables.
+  provider-reload-command: ""
+
+integration:
+  # Where the generated pack goes: AUTO (first of Nexo, Oraxen, ItemsAdder that is installed),
+  # NEXO, ORAXEN, ITEMSADDER, or NONE (serve our own pack with the web server above).
+  target: AUTO
+  # WARN: log pack conflicts and continue. FAIL: stop the build on a blocking conflict
+  # (another plugin also overrides the core 'item' shader).
+  shader-conflict: WARN
+  # Console command that makes that plugin rebuild/send its pack. Empty = default
+  # (Nexo: "nexo reload pack", Oraxen: "oraxen reload pack", ItemsAdder: "iazip"); "none" disables.
+  reload-command: ""
