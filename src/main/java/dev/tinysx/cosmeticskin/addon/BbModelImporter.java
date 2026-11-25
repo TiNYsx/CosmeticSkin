@@ -578,9 +578,10 @@ public final class BbModelImporter {
 
    /**
     * HMCCosmetics/CosmeticsCore lift a worn backpack item so it does not cover the wearer's own view; unlowered, the model
-    * floats above the back. auto-rp-converter compensates with -35 on the head display translation (BACKPACK_WORN_DISPLAY_OFFSET_Y).
+    * floats above the back. auto-rp-converter compensates with -35 (BACKPACK_WORN_DISPLAY_OFFSET_Y); these models are taller, so the default is -80.
     */
-   static final double BACKPACK_WORN_DISPLAY_OFFSET_Y = -35.0;
+   /** Added to the head display Y of BACKPACK models (config addon.backpack-offset-y); the result is clamped to Minecraft's -80..80. */
+   public static volatile double backpackOffsetY = -80.0;
 
    private static void lowerBackpack(JsonObject display) {
       JsonObject head = display.has("head") ? display.getAsJsonObject("head") : new JsonObject();
@@ -593,7 +594,7 @@ public final class BbModelImporter {
       }
       JsonArray lowered = new JsonArray();
       lowered.add(translation.get(0));
-      lowered.add(round(Math.max(-80.0, Math.min(80.0, translation.get(1).getAsDouble() + BACKPACK_WORN_DISPLAY_OFFSET_Y))));
+      lowered.add(round(Math.max(-80.0, Math.min(80.0, translation.get(1).getAsDouble() + backpackOffsetY))));
       lowered.add(translation.get(2));
       head.add("translation", lowered);
       display.add("head", head);

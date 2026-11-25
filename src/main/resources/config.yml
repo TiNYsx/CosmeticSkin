@@ -36,6 +36,11 @@ addon:
   # listing every exported cosmetic. Open it with /cosmetic menu cosmeticskin, or set
   # "default-menu: cosmeticskin" in HMCCosmetics' config.yml to make it the default menu.
   hmc-menu: true
+  # BACKPACK models only: added to the model's "head" display translation Y (1 = 1/16 block).
+  # HMCCosmetics/CosmeticsCore lift worn backpacks, so models float without a negative value.
+  # Minecraft clamps the final value to -80..80. Lower it more if the model is still too high,
+  # raise it toward 0 if it sits too low. Run /cosmeticskin reload after changing it.
+  backpack-offset-y: -80
   # Vanilla material used for every shader cosmetic. Pick one NO other plugin uses,
   # so no item definition has to be shared. It never has to be obtainable normally.
   material: ECHO_SHARD
