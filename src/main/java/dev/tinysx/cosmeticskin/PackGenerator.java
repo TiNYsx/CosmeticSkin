@@ -564,10 +564,6 @@ public final class PackGenerator {
 
             if (this.isPowerOfTwo(image.getWidth()) && this.isPowerOfTwo(image.getHeight())) {
                if (image.getHeight() >= image.getWidth() && image.getHeight() % image.getWidth() == 0) {
-                  if (cellWidth > 0 && image.getWidth() != cellWidth) {
-                     throw new IOException("All atlas skins must have the same width: " + entry.skin().textureFile());
-                  }
-
                   images.add(image);
                   cellWidth = Math.max(cellWidth, image.getWidth());
                   cellHeight = Math.max(cellHeight, image.getHeight());
@@ -582,6 +578,17 @@ public final class PackGenerator {
 
             throw new IOException("Skin dimensions must be powers of two: " + entry.skin().textureFile());
          }
+
+         // Skins of different resolutions share one atlas: smaller ones are enlarged (nearest neighbour) to the widest skin.
+         // Model UVs are fractions of the texture, so the enlarged skin looks the same; animation frames stay whole.
+         List<BufferedImage> scaled = new ArrayList<>();
+         cellHeight = 0;
+         for (BufferedImage image : images) {
+            BufferedImage fitted = image.getWidth() == cellWidth ? image : upscale(image, cellWidth / image.getWidth());
+            scaled.add(fitted);
+            cellHeight = Math.max(cellHeight, fitted.getHeight());
+         }
+         images = scaled;
 
          int rows = this.nextPowerOfTwo((skins.size() + 16 - 1) / 16);
          long atlasWidth = cellWidth * 16L;
@@ -620,6 +627,16 @@ public final class PackGenerator {
             );
          }
       }
+   }
+
+   private static BufferedImage upscale(BufferedImage source, int factor) {
+      BufferedImage result = new BufferedImage(source.getWidth() * factor, source.getHeight() * factor, 2);
+      for (int y = 0; y < result.getHeight(); y++) {
+         for (int x = 0; x < result.getWidth(); x++) {
+            result.setRGB(x, y, source.getRGB(x / factor, y / factor));
+         }
+      }
+      return result;
    }
 
    private PackGenerator.Atlas createProceduralPlaceholderAtlas() throws IOException {
