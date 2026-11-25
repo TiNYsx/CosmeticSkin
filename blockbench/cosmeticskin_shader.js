@@ -407,6 +407,36 @@
       viewportBackup = null;
    }
 
+   // ---------------------------------------------------------------- skin id without relying on the texture properties dialog
+
+   function selectedTexture() {
+      try {
+         if (Texture.selected) return Texture.selected;
+         const all = Texture.all || [];
+         return all.length === 1 ? all[0] : null;
+      } catch (e) { return null; }
+   }
+
+   function setSkinIdOfSelectedTexture() {
+      const texture = selectedTexture();
+      if (!texture) { Blockbench.showMessageBox({ title: 'Select a texture', message: 'Click the texture in the Textures panel first, then run this action again.' }); return; }
+      new Dialog({
+         id: PLUGIN_ID + '_skin_id',
+         title: 'CosmeticSkin skin id - ' + texture.name,
+         form: {
+            skin_id: { label: 'Skin id', type: 'text', value: texture.cosmeticskin_skin || '',
+               description: 'Use "default" for the texture a filter effect should recolour. Leave empty to make it a normal texture. Lowercase letters, digits, _ . -' }
+         },
+         onConfirm(form) {
+            const value = String(form.skin_id || '').trim().toLowerCase().replace(/[^a-z0-9._-]/g, '_');
+            try { Undo.initEdit({ textures: [texture] }); } catch (e) { /* older versions */ }
+            texture.cosmeticskin_skin = value;
+            try { Undo.finishEdit('Set CosmeticSkin skin id'); } catch (e) { /* ignore */ }
+            Blockbench.showQuickMessage(value ? 'Skin id "' + value + '" set on ' + texture.name + '. Save and export again.' : 'Skin id cleared on ' + texture.name, 2500);
+         }
+      }).show();
+   }
+
    // ---------------------------------------------------------------- registration
 
    Plugin.register(PLUGIN_ID, {
@@ -414,7 +444,7 @@
       author: 'Erocavontic',
       description: 'Mark shader textures, write GLSL effects, preview them live and export a .bbmodel the CosmeticSkin server plugin imports automatically.',
       icon: 'auto_awesome',
-      version: '0.1.0',
+      version: '0.1.1',
       variant: 'both',
       min_version: '4.8.0',
       tags: ['Minecraft: Java Edition', 'Shaders'],
@@ -442,13 +472,15 @@
             actions.push(action);
             return action;
          };
+         const skinIdAction = make('skin_id', 'CosmeticSkin: Set Skin ID of Selected Texture', 'label', setSkinIdOfSelectedTexture);
+         try { Texture.prototype.menu.addAction(skinIdAction, 3); } catch (e) { /* the Tools > CosmeticSkin menu entry still works */ }
          const settingsAction = make('settings', 'CosmeticSkin Settings', 'settings', openSettingsDialog);
          const previewAction = make('preview', 'CosmeticSkin Shader Preview', 'visibility', openPreview);
          const viewportAction = make('viewport', 'CosmeticSkin Viewport Preview (experimental)', 'blur_on', toggleViewportPreview);
          const exportAction = make('export', 'Export to CosmeticSkin', 'upload', exportToFolder, new Keybind({ key: 'e', ctrl: true, alt: true }));
          const folderAction = make('folder', 'Set CosmeticSkin Export Folder', 'folder_open', chooseExportFolder);
          MenuBar.addAction(new Action(PLUGIN_ID + '_menu', {
-            name: 'CosmeticSkin', icon: 'auto_awesome', children: [settingsAction, previewAction, viewportAction, '_', exportAction, folderAction]
+            name: 'CosmeticSkin', icon: 'auto_awesome', children: [settingsAction, skinIdAction, previewAction, viewportAction, '_', exportAction, folderAction]
          }), 'tools');
       },
       onunload() {
