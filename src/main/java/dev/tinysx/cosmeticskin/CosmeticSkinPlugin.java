@@ -71,9 +71,9 @@ public final class CosmeticSkinPlugin extends JavaPlugin implements Listener, Ta
          try {
             this.rebuild();
          } catch (Exception var2) {
+            // Stay enabled: fixing the file and running /cosmeticskin reload (or saving the .bbmodel again) rebuilds the pack.
             this.getLogger().severe("Initial resource-pack build failed: " + var2.getMessage());
-            this.getServer().getPluginManager().disablePlugin(this);
-            return;
+            this.getLogger().severe("CosmeticSkin stays loaded. Fix the problem above, then run /cosmeticskin reload.");
          }
 
          this.addon.startWatching(this::autoRebuild);
@@ -423,6 +423,11 @@ public final class CosmeticSkinPlugin extends JavaPlugin implements Listener, Ta
    public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
       if (args.length == 0) {
          sender.sendMessage(Component.text("Usage: /" + label + " <give|validate|reload>", NamedTextColor.YELLOW));
+         return true;
+      }
+
+      if (this.registry == null && !args[0].equalsIgnoreCase("reload")) {
+         sender.sendMessage(Component.text("CosmeticSkin has not loaded yet (see the console). Fix the error, then run /" + label + " reload.", NamedTextColor.RED));
          return true;
       }
 
