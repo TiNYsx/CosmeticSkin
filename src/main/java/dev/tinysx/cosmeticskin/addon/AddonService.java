@@ -213,7 +213,7 @@ public final class AddonService {
          }
          List<String> variants = new ArrayList<>();
          for (SkinDefinition skin : cosmetic.skins()) {
-            if (shaderAvailable || !skin.procedural()) {
+            if (shaderAvailable || (!skin.procedural() && !skin.filtered())) {
                variants.add(skin.id());
             }
          }
@@ -234,7 +234,7 @@ public final class AddonService {
       }
       Set<String> ids = new HashSet<>();
       for (SkinDefinition skin : cosmetic.skins()) {
-         if (shaderAvailable || !skin.procedural()) {
+         if (shaderAvailable || (!skin.procedural() && !skin.filtered())) {
             ids.add(skin.id());
          }
       }

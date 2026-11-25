@@ -15,6 +15,7 @@ import java.util.regex.Pattern;
 public record ProceduralEffectFile(String source, List<ProceduralEffect> effects) {
    private static final int MAX_SOURCE_BYTES = 524288;
    private static final Pattern EFFECT_FUNCTION = Pattern.compile("\\bvec3\\s+([a-z][a-z0-9_]*)\\s*\\(\\s*vec2\\s+uv\\s*,\\s*float\\s+time\\s*\\)\\s*\\{");
+   private static final Pattern FILTER_FUNCTION = Pattern.compile("\\bvec4\\s+([a-z][a-z0-9_]*)\\s*\\(\\s*vec4\\s+base\\s*,\\s*vec2\\s+uv\\s*,\\s*float\\s+time\\s*\\)\\s*\\{");
    private static final Pattern FORBIDDEN = Pattern.compile(
       "(?m)^\\s*#(?:version|moj_import)|\\buniform\\b|\\blayout\\s*\\(|\\bvoid\\s+main\\s*\\(|\\bsampler(?:1D|2D|3D|Cube)\\b"
    );
@@ -66,6 +67,7 @@ public record ProceduralEffectFile(String source, List<ProceduralEffect> effects
       } else {
          validateBraces(searchable, description);
          List<String> effectIds = new ArrayList<>();
+         List<String> filterIds = new ArrayList<>();
          Set<String> ids = new HashSet<>();
          Matcher functions = EFFECT_FUNCTION.matcher(searchable);
 
@@ -78,8 +80,20 @@ public record ProceduralEffectFile(String source, List<ProceduralEffect> effects
             effectIds.add(id);
          }
 
+         Matcher filters = FILTER_FUNCTION.matcher(searchable);
+         while (filters.find()) {
+            String id = filters.group(1);
+            if (!ids.add(id)) {
+               throw new IOException(description + " declares duplicate effect function '" + id + "'.");
+            }
+
+            filterIds.add(id);
+         }
+
          String normalizedSource = source.strip() + (source.isBlank() ? "" : "\n");
-         List<ProceduralEffect> effects = effectIds.stream().map(id -> new ProceduralEffect(id, id, normalizedSource)).toList();
+         List<ProceduralEffect> effects = new ArrayList<>();
+         effectIds.forEach(id -> effects.add(new ProceduralEffect(id, id, normalizedSource, false)));
+         filterIds.forEach(id -> effects.add(new ProceduralEffect(id, id, normalizedSource, true)));
          return new ProceduralEffectFile(normalizedSource, effects);
       }
    }

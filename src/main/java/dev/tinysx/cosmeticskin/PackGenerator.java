@@ -321,6 +321,11 @@ public final class PackGenerator {
                .map(entry -> entry.skin().effect())
                .distinct()
                .toList();
+            List<ProceduralEffect> filterEffects = skins.stream()
+               .filter(entry -> entry.skin().filtered())
+               .map(entry -> entry.skin().effect())
+               .distinct()
+               .toList();
             int proceduralSelectors = proceduralEffects.size();
             int selectorCount = textureSkins.size() + proceduralSelectors;
             if (selectorCount > 255) {
@@ -349,7 +354,10 @@ public final class PackGenerator {
                   this.writeText(
                      zip,
                      "assets/minecraft/shaders/core/item.fsh",
-                     this.fragmentShaderFor(profile.shader(), this.configurableFragmentShader(atlas, textureSkins.size(), selectorCount, proceduralEffects))
+                     this.withFilterHook(
+                        this.fragmentShaderFor(profile.shader(), this.configurableFragmentShader(atlas, textureSkins, selectorCount, proceduralEffects, filterEffects)),
+                        filterEffects
+                     )
                   );
                   this.copyReusableAssets(zip, cosmetics);
 
@@ -430,8 +438,8 @@ public final class PackGenerator {
     * Procedural effects need the shader and are skipped.
     */
    private PackBuildResult buildCompat(List<CosmeticDefinition> cosmetics, VersionProfile profile, AddonPackRequest addon) throws IOException {
-      List<PackGenerator.SkinEntry> textureSkins = this.flatten(cosmetics).stream().filter(entry -> !entry.skin().procedural()).toList();
-      long skipped = this.flatten(cosmetics).stream().filter(entry -> entry.skin().procedural()).count();
+      List<PackGenerator.SkinEntry> textureSkins = this.flatten(cosmetics).stream().filter(entry -> !entry.skin().procedural() && !entry.skin().filtered()).toList();
+      long skipped = this.flatten(cosmetics).stream().filter(entry -> entry.skin().procedural() || entry.skin().filtered()).count();
       if (skipped > 0) {
          LOG.warning("Minecraft " + profile.version() + " has no item shader: " + skipped + " procedural effect skin(s) are skipped (only texture skins work below 26.1).");
       }
@@ -791,7 +799,7 @@ public final class PackGenerator {
             source = source.replace("vec3 " + DEFAULT_EFFECT_FUNCTIONS.get(index) + "(", "vec3 " + DEFAULT_EFFECT_IDS.get(index) + "(");
          }
 
-         return "// CosmeticSkin procedural effects (Minecraft 26.1 and newer).\n// Every top-level function with this exact signature becomes a skin:\n// vec3 skin_id(vec2 uv, float time)\n// uv is the model face UV in the 0..1 range; time is animated seconds.\n// Available helpers: hash21, valueNoise, fbm, rotate2, spectrum,\n// cskinViewFacing(), cskinViewNormal(), and cskinViewDirectionNormalized().\n// Edit constants, delete complete functions, or add functions, then run /cskin reload.\n\n"
+         return "// CosmeticSkin procedural effects (Minecraft 26.1 and newer).\n// Every top-level function with this exact signature becomes a skin:\n// vec3 skin_id(vec2 uv, float time)\n// uv is the model face UV in the 0..1 range; time is animated seconds.\n// Texture filter (26.1+): vec4 skin_id(vec4 base, vec2 uv, float time) receives the cosmetic's own texture pixel\n// (base.a = its transparency) and returns the final rgba, e.g. return vec4(grey, base.a);\n// Available helpers: hash21, valueNoise, fbm, rotate2, spectrum,\n// cskinViewFacing(), cskinViewNormal(), and cskinViewDirectionNormalized().\n// Edit constants, delete complete functions, or add functions, then run /cskin reload.\n\n"
             + source
             + "\n";
       } else {
@@ -824,26 +832,71 @@ public final class PackGenerator {
       }
    }
 
-   private String configurableFragmentShader(PackGenerator.Atlas atlas, int textureSkinCount, int selectorCount, List<ProceduralEffect> effects) throws IOException {
-      String effectSource = effects.isEmpty() ? "" : effects.getFirst().sourceFile();
-      if (effects.stream().anyMatch(effect -> !effect.sourceFile().equals(effectSource))) {
+   private String configurableFragmentShader(
+      PackGenerator.Atlas atlas, List<PackGenerator.SkinEntry> textureSkins, int selectorCount, List<ProceduralEffect> effects, List<ProceduralEffect> filterEffects
+   ) throws IOException {
+      List<ProceduralEffect> allEffects = new ArrayList<>(effects);
+      allEffects.addAll(filterEffects);
+      String effectSource = allEffects.isEmpty() ? "" : allEffects.getFirst().sourceFile();
+      if (allEffects.stream().anyMatch(effect -> !effect.sourceFile().equals(effectSource))) {
          throw new IOException("Procedural effects must come from one effects.glsl file.");
       } else {
-         String template = this.atlasFragmentShader(atlas, textureSkinCount, effects.size(), selectorCount);
+         String template = this.atlasFragmentShader(atlas, textureSkins.size(), effects.size(), selectorCount);
          int functionsStart = template.indexOf("vec3 matrixSkin");
          int dispatchStart = template.indexOf("vec4 proceduralSkin", functionsStart);
          int mainStart = template.indexOf("void main()", dispatchStart);
          if (functionsStart >= 0 && dispatchStart >= 0 && mainStart >= 0) {
+            String main = template.substring(mainStart);
             return template.substring(0, functionsStart)
                + effectSource
                + (effectSource.isBlank() ? "" : "\n")
                + this.proceduralDispatch(effects)
                + "\n\n"
-               + template.substring(mainStart);
+               + this.filterDispatch(textureSkins, filterEffects)
+               + main;
          } else {
             throw new IOException("Could not assemble the configurable item shader.");
          }
       }
+   }
+
+   /** Table + dispatch for filter effects: FILTER_EFFECT[textureSelector] is the filter index, or -1 for a plain texture. */
+   private String filterDispatch(List<PackGenerator.SkinEntry> textureSkins, List<ProceduralEffect> filterEffects) {
+      if (filterEffects.isEmpty()) {
+         return "";
+      }
+      StringBuilder table = new StringBuilder();
+      for (PackGenerator.SkinEntry entry : textureSkins) {
+         if (table.length() > 0) {
+            table.append(',');
+         }
+         table.append(entry.skin().filtered() ? filterEffects.indexOf(entry.skin().effect()) : -1);
+      }
+      StringBuilder shader = new StringBuilder();
+      shader.append("const int FILTER_EFFECT[").append(Math.max(1, textureSkins.size())).append("] = int[](").append(table.length() == 0 ? "-1" : table).append(");\n\n");
+      shader.append("vec4 filterSkin(int effect, vec4 base, vec2 uv, float time) {\n");
+      for (int index = 0; index < filterEffects.size(); index++) {
+         shader.append("  if (effect == ").append(index).append(") return ").append(filterEffects.get(index).functionName()).append("(base, uv, time);\n");
+      }
+      return shader.append("  return base;\n}\n\n").toString();
+   }
+
+   private String withFilterHook(String fragment, List<ProceduralEffect> filterEffects) throws IOException {
+      return filterEffects.isEmpty() ? fragment : this.applyFilterHook(fragment);
+   }
+
+   /** Runs the filter on the sampled texture pixel. Works on the final shader because 26.3 has its own main(). */
+   private String applyFilterHook(String fragment) throws IOException {
+      java.util.regex.Matcher anchor = java.util.regex.Pattern.compile("(color = texture\\(Sampler0, sampleUv\\);)(\\s*\\}\\s*else\\s*\\{\\s*int effect)").matcher(fragment);
+      if (!anchor.find()) {
+         throw new IOException("Could not attach filter effects to the item shader.");
+      }
+      String hook = anchor.group(1)
+         + "\n      if (FILTER_EFFECT[selector] >= 0) {\n"
+         + "        color = filterSkin(FILTER_EFFECT[selector], color, texCoord0 * texturePixels / CELL_W, GameTime * 1200.0);\n"
+         + "      }"
+         + anchor.group(2);
+      return fragment.substring(0, anchor.start()) + hook + fragment.substring(anchor.end());
    }
 
    private String proceduralDispatch(List<ProceduralEffect> effects) {

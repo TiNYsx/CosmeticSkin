@@ -49,7 +49,9 @@ public final class BbModelImporter {
 
    private static final Pattern ID = Pattern.compile("[a-z0-9._-]+");
    private static final Pattern EFFECT_NAME = Pattern.compile("[a-z][a-z0-9_]*");
-   private static final Pattern EFFECT_FUNCTION = Pattern.compile("\\bvec3\\s+([a-z][a-z0-9_]*)\\s*\\(\\s*vec2\\s+uv\\s*,\\s*float\\s+time\\s*\\)\\s*\\{");
+   private static final Pattern EFFECT_FUNCTION = Pattern.compile(
+      "\\bvec3\\s+([a-z][a-z0-9_]*)\\s*\\(\\s*vec2\\s+uv\\s*,\\s*float\\s+time\\s*\\)\\s*\\{|\\bvec4\\s+([a-z][a-z0-9_]*)\\s*\\(\\s*vec4\\s+base\\s*,\\s*vec2\\s+uv\\s*,\\s*float\\s+time\\s*\\)\\s*\\{"
+   );
    private static final String[] DIRECTIONS = {"north", "east", "south", "west", "up", "down"};
    private static final Set<String> DISPLAY_KEYS = Set.of(
       "thirdperson_righthand", "thirdperson_lefthand", "firstperson_righthand", "firstperson_lefthand", "gui", "head", "ground", "fixed", "on_shelf"
@@ -222,8 +224,10 @@ public final class BbModelImporter {
             throw new IOException("effect name '" + name + "' must match [a-z][a-z0-9_]*");
          }
          String source = effect.getValue().isJsonPrimitive() ? effect.getValue().getAsString().strip() : "";
-         if (!Pattern.compile("\\bvec3\\s+" + Pattern.quote(name) + "\\s*\\(\\s*vec2\\s+uv\\s*,\\s*float\\s+time\\s*\\)\\s*\\{").matcher(source).find()) {
-            throw new IOException("effect '" + name + "' must declare: vec3 " + name + "(vec2 uv, float time) { ... }");
+         boolean plain = Pattern.compile("\\bvec3\\s+" + Pattern.quote(name) + "\\s*\\(\\s*vec2\\s+uv\\s*,\\s*float\\s+time\\s*\\)\\s*\\{").matcher(source).find();
+         boolean filter = Pattern.compile("\\bvec4\\s+" + Pattern.quote(name) + "\\s*\\(\\s*vec4\\s+base\\s*,\\s*vec2\\s+uv\\s*,\\s*float\\s+time\\s*\\)\\s*\\{").matcher(source).find();
+         if (!plain && !filter) {
+            throw new IOException("effect '" + name + "' must declare: vec3 " + name + "(vec2 uv, float time) { ... } or vec4 " + name + "(vec4 base, vec2 uv, float time) { ... }");
          }
          effectNames.add(name);
          effectSource.append(source).append("\n\n");
@@ -233,7 +237,7 @@ public final class BbModelImporter {
       if (!sharedSource.isEmpty()) {
          var matcher = EFFECT_FUNCTION.matcher(sharedSource);
          while (matcher.find()) {
-            String name = matcher.group(1);
+            String name = matcher.group(1) != null ? matcher.group(1) : matcher.group(2);
             if (effectNames.contains(name)) {
                throw new IOException("effect '" + name + "' is declared twice");
             }

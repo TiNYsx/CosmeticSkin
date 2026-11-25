@@ -53,7 +53,19 @@ Top-level `"cosmeticskin"` object (the Blockbench plugin writes this for you):
 | `permission` | optional |
 | `variants` | optional list of skin / effect ids to hand out; empty = all |
 | `effects` | `{ name: "vec3 name(vec2 uv, float time) {...}" }` |
-| `effects_source` | one GLSL block with helpers; every `vec3 name(vec2 uv, float time)` becomes a skin |
+| `effects_source` | one GLSL block with helpers; every `vec3 name(vec2 uv, float time)` becomes a skin, every `vec4 name(vec4 base, vec2 uv, float time)` becomes a texture filter (below) |
+
+**Texture filters (26.1+).** `vec4 name(vec4 base, vec2 uv, float time)` receives the cosmetic's own texture pixel (`base`, rgb + alpha) and returns the final colour. Keep `base.a` in the result to keep the texture's transparency, so only the visible parts (a wing, say) are affected. Example, a black/white filter that keeps the texture's detail:
+
+```glsl
+vec4 bw_wing(vec4 base, vec2 uv, float time) {
+  float lum = dot(base.rgb, vec3(0.2126, 0.7152, 0.0722));
+  float t = 0.5 + 0.5 * sin(time * 0.5);
+  return vec4(vec3(mix(lum * 0.2, 1.0, t)), base.a);
+}
+```
+
+The filter is applied to the cosmetic's `default` skin, or its first texture skin when there is none. Below 26.1 (no item shader) filter skins are skipped like other effects.
 
 A texture is a **shader/atlas skin** only when it carries the texture property `cosmeticskin_skin` (its value is the skin id). Texture names are ignored. Skin textures need power-of-two dimensions. If effects exist but no texture is flagged, all textured faces use the shader. Other textures stay normal model textures.
 

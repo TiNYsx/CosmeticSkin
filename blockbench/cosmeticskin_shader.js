@@ -37,7 +37,8 @@
       cskinViewDirectionNormalized: 'vec3 cskinViewDirectionNormalized(){return vec3(0.0,0.0,1.0);}',
       cskinViewFacing: 'float cskinViewFacing(){return 1.0;}'
    };
-   const EFFECT_FN = /\bvec3\s+([a-z][a-z0-9_]*)\s*\(\s*vec2\s+uv\s*,\s*float\s+time\s*\)\s*\{/g;
+   // Two shapes: vec3 name(vec2 uv, float time) paints the face; vec4 name(vec4 base, vec2 uv, float time) filters the texture.
+   const EFFECT_FN = /\bvec3\s+([a-z][a-z0-9_]*)\s*\(\s*vec2\s+uv\s*,\s*float\s+time\s*\)\s*\{|\bvec4\s+([a-z][a-z0-9_]*)\s*\(\s*vec4\s+base\s*,\s*vec2\s+uv\s*,\s*float\s+time\s*\)\s*\{/g;
    const FORBIDDEN = /(^\s*#(?:version|moj_import))|\buniform\b|\blayout\s*\(|\bvoid\s+main\s*\(|\bsampler(?:1D|2D|3D|Cube)\b/m;
 
    // Face corner order = vanilla FaceBakery; uv corners are (u1,v1),(u1,v2),(u2,v2),(u2,v1).
@@ -68,7 +69,7 @@
       const names = [];
       let m;
       EFFECT_FN.lastIndex = 0;
-      while ((m = EFFECT_FN.exec(source)) !== null) names.push(m[1]);
+      while ((m = EFFECT_FN.exec(source)) !== null) names.push(m[1] || m[2]);
       return names;
    }
 
@@ -83,7 +84,7 @@
       }
       if (depth !== 0) return 'Unbalanced braces.';
       if (effectNames(stripped).length === 0 && stripped.trim().length > 0) {
-         return 'No function with the signature vec3 name(vec2 uv, float time) found.';
+         return 'No function with the signature vec3 name(vec2 uv, float time) or vec4 name(vec4 base, vec2 uv, float time) found.';
       }
       return null;
    }
@@ -123,7 +124,7 @@
             variants: { label: 'Variants to hand out (optional)', type: 'text', value: s.variants || '',
                description: 'Comma-separated skin ids / effect names. Empty = every shader texture and every effect.' },
             effects_source: { label: 'GLSL effects', type: 'textarea', value: s.effects_source || DEFAULT_EFFECT, height: 300,
-               description: 'Every vec3 name(vec2 uv, float time) becomes a skin. Helpers allowed. No #version, uniforms or main().' }
+               description: 'Every vec3 name(vec2 uv, float time) becomes a skin that paints the whole face. A vec4 name(vec4 base, vec2 uv, float time) filters the cosmetic\'s own texture instead (base = its pixel, keep base.a to keep transparency). Helpers allowed. No #version, uniforms or main().' }
          },
          onConfirm(form) {
             const problem = validateSource(form.effects_source || '');
@@ -136,11 +137,37 @@
 
    // ---------------------------------------------------------------- preview (own three.js scene, independent of the viewport)
 
+   function isFilterEffect(source, effectName) {
+      return new RegExp('\\bvec4\\s+' + effectName + '\\s*\\(\\s*vec4\\s+base\\b').test(source);
+   }
+
+   // The texture a filter effect recolours in the preview: the shader texture if one is marked, else the first texture.
+   function baseTextureUniform() {
+      let result = null;
+      try {
+         const texture = Texture.all.find(isShaderTexture) || Texture.all[0];
+         const source = texture && (texture.canvas || texture.img);
+         if (source) {
+            result = new THREE.CanvasTexture(source);
+            result.magFilter = THREE.NearestFilter;
+            result.minFilter = THREE.NearestFilter;
+            result.flipY = false;
+            result.needsUpdate = true;
+         }
+      } catch (e) { console.warn('[cosmeticskin] could not read the texture for the filter preview', e); }
+      return { value: result };
+   }
+
    function buildFragment(source, effectName) {
       let prelude = '';
       for (const name of Object.keys(HELPERS)) {
          const defined = new RegExp('\\b(?:float|vec2|vec3|mat2)\\s+' + name + '\\s*\\(').test(source);
          if (!defined) prelude += HELPERS[name] + '\n';
+      }
+      if (isFilterEffect(source, effectName)) {
+         return 'precision highp float;\nvarying vec2 vUv;\nuniform float time;\nuniform sampler2D baseTex;\n' + prelude + source +
+            '\nvoid main(){ vec4 base = texture2D(baseTex, vUv); vec4 c = ' + effectName + '(base, vUv, time);' +
+            ' if (c.a < 0.1) discard; gl_FragColor = vec4(clamp(c.rgb, 0.0, 8.0), 1.0); }';
       }
       return 'precision highp float;\nvarying vec2 vUv;\nuniform float time;\n' + prelude + source +
          '\nvoid main(){ gl_FragColor = vec4(clamp(' + effectName + '(vUv, time), 0.0, 8.0), 1.0); }';
@@ -237,7 +264,7 @@
          if (state.group) scene.remove(state.group);
          if (state.material) state.material.dispose();
          const material = new THREE.ShaderMaterial({
-            uniforms: { time: { value: 0 } },
+            uniforms: { time: { value: 0 }, baseTex: baseTextureUniform() },
             vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
             fragmentShader: buildFragment(source, effect),
             side: THREE.DoubleSide
@@ -341,7 +368,7 @@
          const names = effectNames(settings().effects_source || '');
          if (!names.length) { Blockbench.showQuickMessage('Write an effect in CosmeticSkin Settings first.'); return; }
          const material = new THREE.ShaderMaterial({
-            uniforms: { time: { value: 0 } },
+            uniforms: { time: { value: 0 }, baseTex: baseTextureUniform() },
             vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
             fragmentShader: buildFragment(settings().effects_source, names[0]),
             side: THREE.DoubleSide, transparent: false

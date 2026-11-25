@@ -64,13 +64,13 @@ public final class CosmeticRegistry {
             throw new IOException("No assets/<pack>/items.yml files with cosmetics were found.");
          } else {
             int textureSkinCount = loaded.values().stream().flatMap(cosmeticx -> cosmeticx.skins().stream()).mapToInt(skin -> skin.procedural() ? 0 : 1).sum();
-            int selectorCount = textureSkinCount + effectFile.effects().size();
+            int selectorCount = textureSkinCount + (int)effectFile.effects().stream().filter(effect -> !effect.filter()).count();
             if (selectorCount > 255) {
                throw new IOException(
                   "The shader selector supports at most 255 selectors; found "
                      + textureSkinCount
                      + " texture skins plus "
-                     + effectFile.effects().size()
+                     + effectFile.effects().stream().filter(effect -> !effect.filter()).count()
                      + " shared procedural skins."
                );
             } else {
@@ -78,7 +78,7 @@ public final class CosmeticRegistry {
                   validateModel(assetsDirectory, cosmetic);
                }
 
-               return new CosmeticRegistry(loaded, effectFile.effects());
+               return new CosmeticRegistry(loaded, effectFile.effects().stream().filter(effect -> !effect.filter()).toList());
             }
          }
       }
@@ -269,12 +269,21 @@ public final class CosmeticRegistry {
    private static List<SkinDefinition> withProceduralSkins(List<SkinDefinition> textureSkins, List<ProceduralEffect> proceduralEffects, String cosmeticId) throws IOException {
       List<SkinDefinition> result = new ArrayList<>(textureSkins);
 
+      SkinDefinition filterBase = textureSkins.stream().filter(skin -> skin.id().equals("default")).findFirst().orElse(textureSkins.isEmpty() ? null : textureSkins.getFirst());
+
       for (ProceduralEffect effect : proceduralEffects) {
          if (textureSkins.stream().anyMatch(skin -> skin.id().equals(effect.id()))) {
             throw new IOException("Texture skin '" + cosmeticId + "/" + effect.id() + "' uses a reserved built-in procedural skin id.");
          }
 
-         result.add(SkinDefinition.procedural(effect));
+         if (effect.filter()) {
+            // A filter effect recolours this cosmetic's own texture ("default" if present, else the first one).
+            if (filterBase != null) {
+               result.add(SkinDefinition.filtered(effect, filterBase));
+            }
+         } else {
+            result.add(SkinDefinition.procedural(effect));
+         }
       }
 
       return List.copyOf(result);
