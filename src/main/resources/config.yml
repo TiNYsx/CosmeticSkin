@@ -32,6 +32,10 @@ addon:
   # Also hand every cosmetic defined in plugins/CosmeticSkin/assets/<namespace>/items.yml
   # (the default/demo packs) to the provider, not only .bbmodel imports.
   export-existing-cosmetics: true
+  # HMCCosmetics only: also write plugins/HMCCosmetics/menus/cosmeticskin.yml (paged, 45 per page)
+  # listing every exported cosmetic. Open it with /cosmetic menu cosmeticskin, or set
+  # "default-menu: cosmeticskin" in HMCCosmetics' config.yml to make it the default menu.
+  hmc-menu: true
   # Vanilla material used for every shader cosmetic. Pick one NO other plugin uses,
   # so no item definition has to be shared. It never has to be obtainable normally.
   material: ECHO_SHARD

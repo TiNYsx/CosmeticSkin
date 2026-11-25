@@ -532,6 +532,13 @@ public final class PackGenerator {
       return result;
    }
 
+   /**
+    * The procedural shaders read their UVs relative to the atlas origin, which only holds when the skin sprite is the first one Minecraft stitches
+    * into the items atlas (top-left). The stitcher places the tallest sprites first, so the skin atlas is padded with transparent rows to be taller
+    * than any texture a typical pack (Nexo, Oraxen, ItemsAdder, ...) adds. Padding below the cells changes nothing else.
+    */
+   private static final int MIN_ATLAS_HEIGHT = 1024;
+
    private PackGenerator.Atlas createAtlas(List<PackGenerator.SkinEntry> skins) throws IOException {
       if (skins.isEmpty()) {
          return this.createProceduralPlaceholderAtlas();
@@ -570,9 +577,9 @@ public final class PackGenerator {
 
          int rows = this.nextPowerOfTwo((skins.size() + 16 - 1) / 16);
          long atlasWidth = cellWidth * 16L;
-         long atlasHeight = (long)cellHeight * rows;
+         long atlasHeight = Math.max((long)cellHeight * rows, (long)MIN_ATLAS_HEIGHT);
          if (atlasWidth <= 16384L && atlasHeight <= 16384L) {
-            BufferedImage atlas = new BufferedImage(cellWidth * 16, cellHeight * rows, 2);
+            BufferedImage atlas = new BufferedImage(cellWidth * 16, Math.max(cellHeight * rows, MIN_ATLAS_HEIGHT), 2);
             Graphics2D graphics = atlas.createGraphics();
 
             try {
@@ -610,7 +617,7 @@ public final class PackGenerator {
    private PackGenerator.Atlas createProceduralPlaceholderAtlas() throws IOException {
       int cellWidth = 16;
       int cellHeight = 16;
-      BufferedImage atlas = new BufferedImage(cellWidth * 16, cellHeight, 2);
+      BufferedImage atlas = new BufferedImage(cellWidth * 16, Math.max(cellHeight, MIN_ATLAS_HEIGHT), 2);
       Graphics2D graphics = atlas.createGraphics();
 
       try {

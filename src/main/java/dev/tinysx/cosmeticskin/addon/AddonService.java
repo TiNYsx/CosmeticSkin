@@ -154,7 +154,7 @@ public final class AddonService {
       if (!settings.enabled() || request == null) {
          return false;
       }
-      Optional<ProviderAdapter> adapter = ProviderAdapter.byName(settings.provider());
+      Optional<ProviderAdapter> adapter = ProviderAdapter.byName(settings.provider(), this.plugin.getConfig().getBoolean("addon.hmc-menu", true));
       if (adapter.isPresent()) {
          if (!Bukkit.getPluginManager().isPluginEnabled(adapter.get().pluginName()) && !Files.isDirectory(this.pluginsDirectory().resolve(adapter.get().pluginName()))) {
             this.log.warning("[addon] Provider " + adapter.get().pluginName() + " is not installed; its config was not written.");

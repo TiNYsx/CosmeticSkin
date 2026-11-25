@@ -23,8 +23,13 @@ public interface ProviderAdapter {
    List<String> write(Path pluginsDirectory, List<AddonEntry> entries) throws IOException;
 
    static Optional<ProviderAdapter> byName(String name) {
+      return byName(name, true);
+   }
+
+   /** @param hmcMenu whether the HMCCosmetics adapter also writes a browsable menu of all exported cosmetics */
+   static Optional<ProviderAdapter> byName(String name, boolean hmcMenu) {
       return switch (name == null ? "" : name.trim().toUpperCase(Locale.ROOT)) {
-         case "HMC", "HMCCOSMETICS" -> Optional.of(new HmcCosmeticsAdapter());
+         case "HMC", "HMCCOSMETICS" -> Optional.of(new HmcCosmeticsAdapter(hmcMenu));
          case "CMC", "COSMETICSCORE", "COSMETICS_CORE" -> Optional.of(new CosmeticsCoreAdapter());
          default -> Optional.empty();
       };
