@@ -232,7 +232,7 @@ public final class AddonService {
       if (cosmetic == null) {
          return null;
       }
-      Set<String> ids = new HashSet<>();
+      Set<String> ids = new java.util.LinkedHashSet<>();
       for (SkinDefinition skin : cosmetic.skins()) {
          if (shaderAvailable || (!skin.procedural() && !skin.filtered())) {
             ids.add(skin.id());

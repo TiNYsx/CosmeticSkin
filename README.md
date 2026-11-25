@@ -65,7 +65,9 @@ vec4 bw_wing(vec4 base, vec2 uv, float time) {
 }
 ```
 
-**Magenta mask for the built-in effects.** If a cosmetic's `default` skin (or first texture skin) contains clearly magenta pixels (about 255, 0, 255), every plain `vec3` effect in `effects.glsl` is applied to those pixels only, and the rest of the texture stays as drawn. The effects keep their ids, so a masked cosmetic has `aurora`, `galaxy`, `lenticular_ore`... as normal variants. Cosmetics without magenta keep painting the whole face. Each masked cosmetic adds one texture cell per effect to the shader's 255 selectors, so a handful of masked cosmetics is the limit.
+**The `_mark` method (one model, many textures, no ids).** Put `name.png` and `name_mark.png` in the same `.bbmodel`. `name.png` is linked to the cubes as usual and is what players see by default. `name_mark.png` is never linked to a face: it only says where the shader may appear, by painting those pixels magenta (about 255, 0, 255). The two must be the same size. Several pairs in one model are fine; textures without a `_mark` partner stay ordinary static textures. No `cosmeticskin_skin` property, no skin id and no settings are needed except the slot. Every built-in effect in `effects.glsl` (and any effect from the model) becomes a variant of the model automatically, plus a plain `default` variant with no effect; the model's `variants` list is only needed to restrict that. Faces of marked textures use the shader's tint to pick the variant, so they cannot also carry their own tint. Each effect uses one of the 255 skin selectors per model.
+
+For `BACKPACK` models the importer lowers the worn display by 35 (the same offset auto-rp-converter uses), because HMCCosmetics/CosmeticsCore lift the item so it does not cover the wearer's view.
 
 The filter is applied to the cosmetic's `default` skin, or its first texture skin when there is none. Below 26.1 (no item shader) filter skins are skipped like other effects.
 

@@ -9,6 +9,7 @@ import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -214,6 +215,60 @@ public final class BbModelImporter {
       }
       boolean anySkinTexture = textures.stream().anyMatch(t -> t.skinId() != null);
 
+      // ---- "_mark" method: <name>.png + <name>_mark.png ----
+      // The mark texture is never put on a face; its magenta pixels say where shader effects appear on <name>.png.
+      Set<Integer> markIndexes = new LinkedHashSet<>();
+      Map<Integer, Tex> markOf = new LinkedHashMap<>();
+      for (Tex t : textures) {
+         if (t.name().toLowerCase(Locale.ROOT).endsWith("_mark")) {
+            String baseName = t.name().substring(0, t.name().length() - "_mark".length());
+            Tex base = textures.stream().filter(o -> o.name().equals(baseName) && o != t).findFirst().orElse(null);
+            if (base == null) {
+               warnings.add(label + ": texture '" + t.name() + "' has no '" + baseName + "' partner; ignored.");
+            } else if (base.image().getWidth() != t.image().getWidth() || base.image().getHeight() != t.image().getHeight()) {
+               throw new IOException(
+                  "texture '" + t.name() + "' is " + t.image().getWidth() + "x" + t.image().getHeight() + " but '" + baseName + "' is "
+                     + base.image().getWidth() + "x" + base.image().getHeight() + "; the mark must be the same size so the magenta lines up"
+               );
+            } else {
+               markOf.put(base.index(), t);
+            }
+            markIndexes.add(t.index());
+         }
+      }
+      boolean markMode = !markOf.isEmpty();
+      Map<Integer, double[]> sheetPlacement = new LinkedHashMap<>();
+      Tex sheet = null;
+      byte[] sheetMarkPng = null;
+      if (markMode) {
+         List<Tex> marked = textures.stream().filter(t -> markOf.containsKey(t.index())).toList();
+         int cw = marked.stream().mapToInt(t -> t.image().getWidth()).max().orElse(16);
+         int ch = marked.stream().mapToInt(t -> t.image().getHeight()).max().orElse(16);
+         int cols = (int)Math.ceil(Math.sqrt(marked.size()));
+         int rows = (marked.size() + cols - 1) / cols;
+         int side = 1;
+         while (side < Math.max(cols * cw, rows * ch)) {
+            side <<= 1;
+         }
+         BufferedImage sheetImage = new BufferedImage(side, side, BufferedImage.TYPE_INT_ARGB);
+         BufferedImage sheetMark = new BufferedImage(side, side, BufferedImage.TYPE_INT_ARGB);
+         for (int n = 0; n < marked.size(); n++) {
+            Tex t = marked.get(n);
+            int ox = n % cols * cw;
+            int oy = n / cols * ch;
+            sheetImage.getGraphics().drawImage(t.image(), ox, oy, null);
+            sheetMark.getGraphics().drawImage(markOf.get(t.index()).image(), ox, oy, null);
+            sheetPlacement.put(t.index(), new double[] {ox, oy, t.image().getWidth(), t.image().getHeight(), side});
+         }
+         ByteArrayOutputStream sheetBytes = new ByteArrayOutputStream();
+         ImageIO.write(sheetImage, "png", sheetBytes);
+         ByteArrayOutputStream markBytes = new ByteArrayOutputStream();
+         ImageIO.write(sheetMark, "png", markBytes);
+         sheetMarkPng = markBytes.toByteArray();
+         sheet = new Tex(-1, "default", "default", sheetBytes.toByteArray(), sheetImage, side, side, 1);
+         anySkinTexture = true;
+      }
+
       // ---- effects ----
       JsonObject effectObject = obj(settings, "effects");
       List<String> effectNames = new ArrayList<>();
@@ -245,7 +300,7 @@ public final class BbModelImporter {
          }
          effectSource.append(sharedSource).append("\n\n");
       }
-      if (!anySkinTexture && effectNames.isEmpty()) {
+      if (!markMode && !anySkinTexture && effectNames.isEmpty()) {
          throw new IOException(
             "nothing to shade: mark a texture as a shader skin (set the texture property 'cosmeticskin_skin') or define an effect"
          );
@@ -256,8 +311,11 @@ public final class BbModelImporter {
 
       // ---- skins ----
       Map<String, Tex> skins = new LinkedHashMap<>();
+      if (markMode) {
+         skins.put("default", sheet);
+      }
       for (Tex t : textures) {
-         if (t.skinId() == null) {
+         if (markMode || t.skinId() == null) {
             continue;
          }
          if (skins.put(t.skinId(), t) != null) {
@@ -315,11 +373,21 @@ public final class BbModelImporter {
                continue;
             }
             Tex tex = textures.get(textureIndex);
-            boolean skinFace = anySkinTexture ? tex.skinId() != null : true;
+            if (markIndexes.contains(textureIndex)) {
+               continue;
+            }
+            double[] placed = markMode ? sheetPlacement.get(textureIndex) : null;
+            boolean skinFace = markMode ? placed != null : (anySkinTexture ? tex.skinId() != null : true);
             JsonArray javaUv = new JsonArray();
             for (int k = 0; k < 4; k++) {
                double divisor = k % 2 == 0 ? tex.uvW() : tex.uvH();
-               javaUv.add(round(uv.get(k).getAsDouble() * 16.0 / divisor));
+               double fraction = uv.get(k).getAsDouble() / divisor;
+               if (placed != null) {
+                  double origin = k % 2 == 0 ? placed[0] : placed[1];
+                  double extent = k % 2 == 0 ? placed[2] : placed[3];
+                  fraction = (origin + fraction * extent) / placed[4];
+               }
+               javaUv.add(round(fraction * 16.0));
             }
             JsonObject faceOut = new JsonObject();
             faceOut.add("uv", javaUv);
@@ -359,11 +427,17 @@ public final class BbModelImporter {
       model.add("textures", modelTextures);
       model.add("elements", outElements);
       JsonObject display = displayOf(obj(root, "display"));
+      if (slot == AddonSlot.BACKPACK) {
+         lowerBackpack(display);
+      }
       if (display.size() > 0) {
          model.add("display", display);
       }
       stage.files.put("models/" + id + ".json", (GSON.toJson(model) + "\n").getBytes(StandardCharsets.UTF_8));
 
+      if (markMode) {
+         stage.files.put("sources/" + id + "/default_mark.png", sheetMarkPng);
+      }
       for (Tex skin : skins.values()) {
          String base = "sources/" + id + "/" + skin.skinId();
          stage.files.put(base + ".png", skin.png());
@@ -377,11 +451,13 @@ public final class BbModelImporter {
       JsonArray declaredVariants = arr(settings, "variants");
       if (declaredVariants.size() > 0) {
          declaredVariants.forEach(v -> variants.add(v.getAsString()));
+      } else if (markMode) {
+         // empty = every skin the registry knows for this model: default plus every built-in and custom effect
       } else {
          variants.addAll(skins.keySet().stream().sorted().toList());
          variants.addAll(effectNames);
       }
-      if (variants.isEmpty()) {
+      if (variants.isEmpty() && !markMode) {
          throw new IOException("no skin variants to expose");
       }
 
@@ -498,6 +574,29 @@ public final class BbModelImporter {
          }
          warnOnGroupRotation(arr(group, "children"), warnings, label);
       }
+   }
+
+   /**
+    * HMCCosmetics/CosmeticsCore lift a worn backpack item so it does not cover the wearer's own view; unlowered, the model
+    * floats above the back. auto-rp-converter compensates with -35 on the head display translation (BACKPACK_WORN_DISPLAY_OFFSET_Y).
+    */
+   static final double BACKPACK_WORN_DISPLAY_OFFSET_Y = -35.0;
+
+   private static void lowerBackpack(JsonObject display) {
+      JsonObject head = display.has("head") ? display.getAsJsonObject("head") : new JsonObject();
+      JsonArray translation = head.has("translation") ? head.getAsJsonArray("translation") : new JsonArray();
+      if (translation.size() != 3) {
+         translation = new JsonArray();
+         translation.add(0);
+         translation.add(0);
+         translation.add(0);
+      }
+      JsonArray lowered = new JsonArray();
+      lowered.add(translation.get(0));
+      lowered.add(round(Math.max(-80.0, Math.min(80.0, translation.get(1).getAsDouble() + BACKPACK_WORN_DISPLAY_OFFSET_Y))));
+      lowered.add(translation.get(2));
+      head.add("translation", lowered);
+      display.add("head", head);
    }
 
    private static JsonObject displayOf(JsonObject display) {

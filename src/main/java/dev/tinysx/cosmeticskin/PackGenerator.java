@@ -326,6 +326,11 @@ public final class PackGenerator {
                .map(entry -> entry.skin().effect())
                .distinct()
                .toList();
+            List<Path> markFiles = textureSkins.stream()
+               .filter(entry -> entry.skin().filtered() && entry.skin().markFile() != null)
+               .map(entry -> entry.skin().markFile())
+               .distinct()
+               .toList();
             int proceduralSelectors = proceduralEffects.size();
             int selectorCount = textureSkins.size() + proceduralSelectors;
             if (selectorCount > 255) {
@@ -337,7 +342,7 @@ public final class PackGenerator {
                      + " shared procedural skins."
                );
             } else {
-               PackGenerator.Atlas atlas = this.createAtlas(textureSkins);
+               PackGenerator.Atlas atlas = this.createAtlas(textureSkins, markFiles);
                Files.createDirectories(this.outputDirectory);
                Path temporaryZip = this.outputDirectory.resolve("CosmeticSkin.zip.tmp");
                Files.deleteIfExists(temporaryZip);
@@ -355,7 +360,7 @@ public final class PackGenerator {
                      zip,
                      "assets/minecraft/shaders/core/item.fsh",
                      this.withFilterHook(
-                        this.fragmentShaderFor(profile.shader(), this.configurableFragmentShader(atlas, textureSkins, selectorCount, proceduralEffects, filterEffects)),
+                        this.fragmentShaderFor(profile.shader(), this.configurableFragmentShader(atlas, textureSkins, selectorCount, proceduralEffects, filterEffects, markFiles)),
                         filterEffects
                      )
                   );
@@ -547,7 +552,7 @@ public final class PackGenerator {
     */
    private static final int MIN_ATLAS_HEIGHT = 1024;
 
-   private PackGenerator.Atlas createAtlas(List<PackGenerator.SkinEntry> skins) throws IOException {
+   private PackGenerator.Atlas createAtlas(List<PackGenerator.SkinEntry> skins, List<Path> markFiles) throws IOException {
       if (skins.isEmpty()) {
          return this.createProceduralPlaceholderAtlas();
       } else {
@@ -579,6 +584,15 @@ public final class PackGenerator {
             throw new IOException("Skin dimensions must be powers of two: " + entry.skin().textureFile());
          }
 
+         // Mark textures follow the skins in the atlas (cell index = skins.size() + position); they are not selectors.
+         for (Path markFile : markFiles) {
+            BufferedImage mark = ImageIO.read(markFile.toFile());
+            if (mark == null || !this.isPowerOfTwo(mark.getWidth()) || !this.isPowerOfTwo(mark.getHeight())) {
+               throw new IOException("Invalid mark texture (power-of-two PNG needed): " + markFile);
+            }
+            images.add(mark);
+            cellWidth = Math.max(cellWidth, mark.getWidth());
+         }
          // Skins of different resolutions share one atlas: smaller ones are enlarged (nearest neighbour) to the widest skin.
          // Model UVs are fractions of the texture, so the enlarged skin looks the same; animation frames stay whole.
          List<BufferedImage> scaled = new ArrayList<>();
@@ -590,7 +604,7 @@ public final class PackGenerator {
          }
          images = scaled;
 
-         int rows = this.nextPowerOfTwo((skins.size() + 16 - 1) / 16);
+         int rows = this.nextPowerOfTwo((images.size() + 16 - 1) / 16);
          long atlasWidth = cellWidth * 16L;
          long atlasHeight = Math.max((long)cellHeight * rows, (long)MIN_ATLAS_HEIGHT);
          if (atlasWidth <= 16384L && atlasHeight <= 16384L) {
@@ -850,7 +864,12 @@ public final class PackGenerator {
    }
 
    private String configurableFragmentShader(
-      PackGenerator.Atlas atlas, List<PackGenerator.SkinEntry> textureSkins, int selectorCount, List<ProceduralEffect> effects, List<ProceduralEffect> filterEffects
+      PackGenerator.Atlas atlas,
+      List<PackGenerator.SkinEntry> textureSkins,
+      int selectorCount,
+      List<ProceduralEffect> effects,
+      List<ProceduralEffect> filterEffects,
+      List<Path> markFiles
    ) throws IOException {
       List<ProceduralEffect> allEffects = new ArrayList<>(effects);
       allEffects.addAll(filterEffects);
@@ -869,7 +888,7 @@ public final class PackGenerator {
                + (effectSource.isBlank() ? "" : "\n")
                + this.proceduralDispatch(effects)
                + "\n\n"
-               + this.filterDispatch(textureSkins, filterEffects)
+               + this.filterDispatch(textureSkins, filterEffects, markFiles)
                + main;
          } else {
             throw new IOException("Could not assemble the configurable item shader.");
@@ -877,28 +896,37 @@ public final class PackGenerator {
       }
    }
 
-   /** Table + dispatch for filter effects: FILTER_EFFECT[textureSelector] is the filter index, or -1 for a plain texture. */
-   private String filterDispatch(List<PackGenerator.SkinEntry> textureSkins, List<ProceduralEffect> filterEffects) {
+   /**
+    * Tables + dispatch for filter effects. FILTER_EFFECT[textureSelector] is the filter index (or -1 for a plain texture);
+    * MASK_CELL[textureSelector] is the atlas cell of that skin's {@code _mark} texture (or -1).
+    */
+   private String filterDispatch(List<PackGenerator.SkinEntry> textureSkins, List<ProceduralEffect> filterEffects, List<Path> markFiles) {
       if (filterEffects.isEmpty()) {
          return "";
       }
       StringBuilder table = new StringBuilder();
+      StringBuilder marks = new StringBuilder();
       for (PackGenerator.SkinEntry entry : textureSkins) {
          if (table.length() > 0) {
             table.append(',');
+            marks.append(',');
          }
          table.append(entry.skin().filtered() ? filterEffects.indexOf(entry.skin().effect()) : -1);
+         int markIndex = entry.skin().filtered() && entry.skin().markFile() != null ? markFiles.indexOf(entry.skin().markFile()) : -1;
+         marks.append(markIndex < 0 ? -1 : textureSkins.size() + markIndex);
       }
+      int size = Math.max(1, textureSkins.size());
       StringBuilder shader = new StringBuilder();
-      shader.append("const int FILTER_EFFECT[").append(Math.max(1, textureSkins.size())).append("] = int[](").append(table.length() == 0 ? "-1" : table).append(");\n\n");
+      shader.append("const int FILTER_EFFECT[").append(size).append("] = int[](").append(table.length() == 0 ? "-1" : table).append(");\n");
+      shader.append("const int MASK_CELL[").append(size).append("] = int[](").append(marks.length() == 0 ? "-1" : marks).append(");\n\n");
       if (filterEffects.stream().anyMatch(ProceduralEffect::keyed)) {
-         shader.append("float keyMask(vec3 rgb) {\n  return 1.0 - smoothstep(0.05, 0.25, distance(rgb, vec3(1.0, 0.0, 1.0)));\n}\n\n");
+         shader.append("float keyMask(vec4 mark) {\n  return (1.0 - smoothstep(0.05, 0.25, distance(mark.rgb, vec3(1.0, 0.0, 1.0)))) * step(0.5, mark.a);\n}\n\n");
       }
-      shader.append("vec4 filterSkin(int effect, vec4 base, vec2 uv, float time) {\n");
+      shader.append("vec4 filterSkin(int effect, vec4 base, vec4 mark, vec2 uv, float time) {\n");
       for (int index = 0; index < filterEffects.size(); index++) {
          ProceduralEffect filter = filterEffects.get(index);
          if (filter.keyed()) {
-            shader.append("  if (effect == ").append(index).append(") {\n    float key = keyMask(base.rgb);\n    if (key <= 0.0) return base;\n")
+            shader.append("  if (effect == ").append(index).append(") {\n    float key = keyMask(mark);\n    if (key <= 0.0) return base;\n")
                .append("    return vec4(mix(base.rgb, ").append(filter.functionName()).append("(uv, time), key), base.a);\n  }\n");
          } else {
             shader.append("  if (effect == ").append(index).append(") return ").append(filter.functionName()).append("(base, uv, time);\n");
@@ -919,7 +947,13 @@ public final class PackGenerator {
       }
       String hook = anchor.group(1)
          + "\n      if (FILTER_EFFECT[selector] >= 0) {\n"
-         + "        color = filterSkin(FILTER_EFFECT[selector], color, texCoord0 * texturePixels / CELL_W, GameTime * 1200.0);\n"
+         + "        vec4 markPixel = vec4(0.0);\n"
+         + "        int markCell = MASK_CELL[selector];\n"
+         + "        if (markCell >= 0) {\n"
+         + "          vec2 markOffset = vec2(mod(float(markCell), COLUMNS) * CELL_W, floor(float(markCell) / COLUMNS) * CELL_H);\n"
+         + "          markPixel = texture(Sampler0, texCoord0 + markOffset / texturePixels);\n"
+         + "        }\n"
+         + "        color = filterSkin(FILTER_EFFECT[selector], color, markPixel, texCoord0 * texturePixels / CELL_W, GameTime * 1200.0);\n"
          + "      }"
          + anchor.group(2);
       return fragment.substring(0, anchor.start()) + hook + fragment.substring(anchor.end());

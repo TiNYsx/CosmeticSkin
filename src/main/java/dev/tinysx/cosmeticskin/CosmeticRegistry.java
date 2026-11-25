@@ -252,13 +252,21 @@ public final class CosmeticRegistry {
          try (Stream<Path> paths = Files.list(directory)) {
             for (Path texture : paths.filter(x$0 -> Files.isRegularFile(x$0))
                .filter(path -> path.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".png"))
+               .filter(path -> !path.getFileName().toString().toLowerCase(Locale.ROOT).endsWith("_mark.png"))
                .sorted(Comparator.comparing(path -> path.getFileName().toString()))
                .toList()) {
                String fileName = texture.getFileName().toString();
                String skinId = normalizeId(fileName.substring(0, fileName.length() - 4), "skin");
                validateSkinDimensions(texture);
                Path metadata = texture.resolveSibling(fileName + ".mcmeta");
-               result.add(new SkinDefinition(skinId, texture, Files.isRegularFile(metadata) ? metadata : null));
+               // <skin>_mark.png next to <skin>.png: magenta pixels = where shader effects may appear (same size as the skin).
+               Path mark = texture.resolveSibling(fileName.substring(0, fileName.length() - 4) + "_mark.png");
+               if (Files.isRegularFile(mark)) {
+                  requireSameSize(texture, mark);
+               } else {
+                  mark = null;
+               }
+               result.add(new SkinDefinition(skinId, texture, Files.isRegularFile(metadata) ? metadata : null, null, mark));
             }
          }
 
@@ -270,9 +278,9 @@ public final class CosmeticRegistry {
       List<SkinDefinition> result = new ArrayList<>(textureSkins);
 
       SkinDefinition filterBase = textureSkins.stream().filter(skin -> skin.id().equals("default")).findFirst().orElse(textureSkins.isEmpty() ? null : textureSkins.getFirst());
-      // A texture painted with magenta (255, 0, 255) marks where effects may appear: every plain effect is then applied to
-      // the magenta pixels only, and the rest of the texture stays as drawn.
-      boolean masked = filterBase != null && hasKeyColor(filterBase.textureFile());
+      // A "<skin>_mark.png" partner marks (in magenta) where effects may appear: every plain effect is then applied to
+      // those pixels only, and the rest of the texture stays as drawn.
+      boolean masked = filterBase != null && filterBase.markFile() != null;
 
       for (ProceduralEffect effect : proceduralEffects) {
          if (textureSkins.stream().anyMatch(skin -> skin.id().equals(effect.id()))) {
@@ -294,25 +302,17 @@ public final class CosmeticRegistry {
       return List.copyOf(result);
    }
 
-   /** True when the texture has at least a few clearly magenta, non-transparent pixels. */
-   static boolean hasKeyColor(Path texture) {
-      try {
-         BufferedImage image = ImageIO.read(texture.toFile());
-         if (image == null) {
-            return false;
-         }
-         int count = 0;
-         for (int y = 0; y < image.getHeight(); y++) {
-            for (int x = 0; x < image.getWidth(); x++) {
-               int argb = image.getRGB(x, y);
-               if ((argb >>> 24) >= 200 && ((argb >> 16) & 255) >= 235 && ((argb >> 8) & 255) <= 20 && (argb & 255) >= 235 && ++count >= 4) {
-                  return true;
-               }
-            }
-         }
-         return false;
-      } catch (IOException exception) {
-         return false;
+   private static void requireSameSize(Path texture, Path mark) throws IOException {
+      BufferedImage base = ImageIO.read(texture.toFile());
+      BufferedImage markImage = ImageIO.read(mark.toFile());
+      if (base == null || markImage == null) {
+         throw new IOException("Invalid PNG: " + (base == null ? texture : mark));
+      }
+      if (base.getWidth() != markImage.getWidth() || base.getHeight() != markImage.getHeight()) {
+         throw new IOException(
+            "Mark texture " + mark.getFileName() + " is " + markImage.getWidth() + "x" + markImage.getHeight() + " but " + texture.getFileName() + " is "
+               + base.getWidth() + "x" + base.getHeight() + "; they must be the same size so the magenta lines up."
+         );
       }
    }
 

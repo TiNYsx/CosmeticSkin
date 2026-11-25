@@ -26,7 +26,8 @@ public final class AddonPlanner {
       for (BbModelImporter.ImportedCosmetic cosmetic : cosmetics) {
          Set<String> known = skinsOf.apply(cosmetic.id());
          boolean first = true;
-         for (String variant : cosmetic.variants()) {
+         List<String> variants = cosmetic.variants().isEmpty() && known != null ? new ArrayList<>(known) : cosmetic.variants();
+         for (String variant : variants) {
             if (known == null || !known.contains(variant)) {
                warnings.add("Cosmetic '" + cosmetic.id() + "' lists variant '" + variant + "' but no such skin or effect exists; skipped.");
                continue;
