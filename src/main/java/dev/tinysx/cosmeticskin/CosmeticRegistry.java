@@ -270,6 +270,9 @@ public final class CosmeticRegistry {
       List<SkinDefinition> result = new ArrayList<>(textureSkins);
 
       SkinDefinition filterBase = textureSkins.stream().filter(skin -> skin.id().equals("default")).findFirst().orElse(textureSkins.isEmpty() ? null : textureSkins.getFirst());
+      // A texture painted with magenta (255, 0, 255) marks where effects may appear: every plain effect is then applied to
+      // the magenta pixels only, and the rest of the texture stays as drawn.
+      boolean masked = filterBase != null && hasKeyColor(filterBase.textureFile());
 
       for (ProceduralEffect effect : proceduralEffects) {
          if (textureSkins.stream().anyMatch(skin -> skin.id().equals(effect.id()))) {
@@ -281,12 +284,36 @@ public final class CosmeticRegistry {
             if (filterBase != null) {
                result.add(SkinDefinition.filtered(effect, filterBase));
             }
+         } else if (masked) {
+            result.add(SkinDefinition.filtered(effect.asKeyed(), filterBase));
          } else {
             result.add(SkinDefinition.procedural(effect));
          }
       }
 
       return List.copyOf(result);
+   }
+
+   /** True when the texture has at least a few clearly magenta, non-transparent pixels. */
+   static boolean hasKeyColor(Path texture) {
+      try {
+         BufferedImage image = ImageIO.read(texture.toFile());
+         if (image == null) {
+            return false;
+         }
+         int count = 0;
+         for (int y = 0; y < image.getHeight(); y++) {
+            for (int x = 0; x < image.getWidth(); x++) {
+               int argb = image.getRGB(x, y);
+               if ((argb >>> 24) >= 200 && ((argb >> 16) & 255) >= 235 && ((argb >> 8) & 255) <= 20 && (argb & 255) >= 235 && ++count >= 4) {
+                  return true;
+               }
+            }
+         }
+         return false;
+      } catch (IOException exception) {
+         return false;
+      }
    }
 
    private static void validateSkinDimensions(Path texture) throws IOException {

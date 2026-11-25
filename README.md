@@ -65,6 +65,8 @@ vec4 bw_wing(vec4 base, vec2 uv, float time) {
 }
 ```
 
+**Magenta mask for the built-in effects.** If a cosmetic's `default` skin (or first texture skin) contains clearly magenta pixels (about 255, 0, 255), every plain `vec3` effect in `effects.glsl` is applied to those pixels only, and the rest of the texture stays as drawn. The effects keep their ids, so a masked cosmetic has `aurora`, `galaxy`, `lenticular_ore`... as normal variants. Cosmetics without magenta keep painting the whole face. Each masked cosmetic adds one texture cell per effect to the shader's 255 selectors, so a handful of masked cosmetics is the limit.
+
 The filter is applied to the cosmetic's `default` skin, or its first texture skin when there is none. Below 26.1 (no item shader) filter skins are skipped like other effects.
 
 A texture is a **shader/atlas skin** only when it carries the texture property `cosmeticskin_skin` (its value is the skin id). Texture names are ignored. Skin textures need power-of-two dimensions. If effects exist but no texture is flagged, all textured faces use the shader. Other textures stay normal model textures.

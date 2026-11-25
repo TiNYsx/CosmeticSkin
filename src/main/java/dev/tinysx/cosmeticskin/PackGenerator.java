@@ -891,9 +891,18 @@ public final class PackGenerator {
       }
       StringBuilder shader = new StringBuilder();
       shader.append("const int FILTER_EFFECT[").append(Math.max(1, textureSkins.size())).append("] = int[](").append(table.length() == 0 ? "-1" : table).append(");\n\n");
+      if (filterEffects.stream().anyMatch(ProceduralEffect::keyed)) {
+         shader.append("float keyMask(vec3 rgb) {\n  return 1.0 - smoothstep(0.05, 0.25, distance(rgb, vec3(1.0, 0.0, 1.0)));\n}\n\n");
+      }
       shader.append("vec4 filterSkin(int effect, vec4 base, vec2 uv, float time) {\n");
       for (int index = 0; index < filterEffects.size(); index++) {
-         shader.append("  if (effect == ").append(index).append(") return ").append(filterEffects.get(index).functionName()).append("(base, uv, time);\n");
+         ProceduralEffect filter = filterEffects.get(index);
+         if (filter.keyed()) {
+            shader.append("  if (effect == ").append(index).append(") {\n    float key = keyMask(base.rgb);\n    if (key <= 0.0) return base;\n")
+               .append("    return vec4(mix(base.rgb, ").append(filter.functionName()).append("(uv, time), key), base.a);\n  }\n");
+         } else {
+            shader.append("  if (effect == ").append(index).append(") return ").append(filter.functionName()).append("(base, uv, time);\n");
+         }
       }
       return shader.append("  return base;\n}\n\n").toString();
    }
