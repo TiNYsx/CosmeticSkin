@@ -141,24 +141,42 @@
       return new RegExp('\\bvec4\\s+' + effectName + '\\s*\\(\\s*vec4\\s+base\\b').test(source);
    }
 
-   // The texture a filter effect recolours in the preview: the shader texture if one is marked, else the first texture.
-   function baseTextureUniform() {
+   // "_mark" method: <name>.png is shown on the model, <name>_mark.png (same size, never on a face) is magenta where effects appear.
+   function stripPng(name) { return String(name || '').replace(/\.png$/i, ''); }
+   function markPartnerOf(texture) {
+      if (!texture) return null;
+      const wanted = stripPng(texture.name) + '_mark';
+      return Texture.all.find(other => other !== texture && stripPng(other.name) === wanted) || null;
+   }
+   function isMarkTexture(texture) { return !!texture && /_mark$/i.test(stripPng(texture.name)); }
+
+   function toThreeTexture(texture) {
+      const source = texture && (texture.canvas || texture.img);
+      if (!source) return null;
+      const result = new THREE.CanvasTexture(source);
+      result.magFilter = THREE.NearestFilter;
+      result.minFilter = THREE.NearestFilter;
+      result.flipY = false;
+      result.needsUpdate = true;
+      return result;
+   }
+
+   // The texture the preview recolours: the given one, else a marked texture, else the shader texture, else the first one.
+   function previewBase(texture) {
+      return texture || Texture.all.find(t => !isMarkTexture(t) && markPartnerOf(t)) || Texture.all.find(isShaderTexture) || Texture.all.find(t => !isMarkTexture(t)) || Texture.all[0];
+   }
+   function baseTextureUniform(texture) {
       let result = null;
-      try {
-         const texture = Texture.all.find(isShaderTexture) || Texture.all[0];
-         const source = texture && (texture.canvas || texture.img);
-         if (source) {
-            result = new THREE.CanvasTexture(source);
-            result.magFilter = THREE.NearestFilter;
-            result.minFilter = THREE.NearestFilter;
-            result.flipY = false;
-            result.needsUpdate = true;
-         }
-      } catch (e) { console.warn('[cosmeticskin] could not read the texture for the filter preview', e); }
+      try { result = toThreeTexture(previewBase(texture)); } catch (e) { console.warn('[cosmeticskin] could not read the texture for the preview', e); }
+      return { value: result };
+   }
+   function markTextureUniform(texture) {
+      let result = null;
+      try { result = toThreeTexture(markPartnerOf(previewBase(texture))); } catch (e) { console.warn('[cosmeticskin] could not read the mark texture', e); }
       return { value: result };
    }
 
-   function buildFragment(source, effectName) {
+   function buildFragment(source, effectName, hasMark) {
       let prelude = '';
       for (const name of Object.keys(HELPERS)) {
          const defined = new RegExp('\\b(?:float|vec2|vec3|mat2)\\s+' + name + '\\s*\\(').test(source);
@@ -169,13 +187,21 @@
             '\nvoid main(){ vec4 base = texture2D(baseTex, vUv); vec4 c = ' + effectName + '(base, vUv, time);' +
             ' if (c.a < 0.1) discard; gl_FragColor = vec4(clamp(c.rgb, 0.0, 8.0), 1.0); }';
       }
+      if (hasMark) {
+         // effect only on the magenta pixels of the _mark texture; everything else stays as drawn
+         return 'precision highp float;\nvarying vec2 vUv;\nuniform float time;\nuniform sampler2D baseTex;\nuniform sampler2D markTex;\n' + prelude + source +
+            '\nvoid main(){ vec4 base = texture2D(baseTex, vUv); vec4 m = texture2D(markTex, vUv);' +
+            ' float key = (1.0 - smoothstep(0.05, 0.25, distance(m.rgb, vec3(1.0, 0.0, 1.0)))) * step(0.5, m.a);' +
+            ' if (base.a < 0.1) discard;' +
+            ' gl_FragColor = vec4(mix(base.rgb, clamp(' + effectName + '(vUv, time), 0.0, 8.0), key), 1.0); }';
+      }
       return 'precision highp float;\nvarying vec2 vUv;\nuniform float time;\n' + prelude + source +
          '\nvoid main(){ gl_FragColor = vec4(clamp(' + effectName + '(vUv, time), 0.0, 8.0), 1.0); }';
    }
 
    function isShaderTexture(texture) {
       if (!texture) return false;
-      return !!(texture && texture.cosmeticskin_skin);
+      return !!(texture && (texture.cosmeticskin_skin || (!isMarkTexture(texture) && markPartnerOf(texture))));
    }
 
    function buildModelGroup(shaderMaterial) {
@@ -264,9 +290,9 @@
          if (state.group) scene.remove(state.group);
          if (state.material) state.material.dispose();
          const material = new THREE.ShaderMaterial({
-            uniforms: { time: { value: 0 }, baseTex: baseTextureUniform() },
+            uniforms: { time: { value: 0 }, baseTex: baseTextureUniform(), markTex: markTextureUniform() },
             vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-            fragmentShader: buildFragment(source, effect),
+            fragmentShader: buildFragment(source, effect, !!markTextureUniform().value),
             side: THREE.DoubleSide
          });
          state.material = material;
@@ -367,23 +393,27 @@
          if (viewportBackup) { restoreViewport(); return; }
          const names = effectNames(settings().effects_source || '');
          if (!names.length) { Blockbench.showQuickMessage('Write an effect in CosmeticSkin Settings first.'); return; }
-         const material = new THREE.ShaderMaterial({
-            uniforms: { time: { value: 0 }, baseTex: baseTextureUniform() },
-            vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-            fragmentShader: buildFragment(settings().effects_source, names[0]),
-            side: THREE.DoubleSide, transparent: false
-         });
-         viewportBackup = { entries: [], material, running: true };
+         // one material per shader texture, so each marked texture shows its own picture and mask
+         viewportBackup = { entries: [], materials: [], running: true };
          Texture.all.filter(isShaderTexture).forEach(texture => {
             const previous = Project.materials && Project.materials[texture.uuid];
-            if (previous) { viewportBackup.entries.push([texture.uuid, previous]); Project.materials[texture.uuid] = material; }
+            if (!previous) return;
+            const material = new THREE.ShaderMaterial({
+               uniforms: { time: { value: 0 }, baseTex: baseTextureUniform(texture), markTex: markTextureUniform(texture) },
+               vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+               fragmentShader: buildFragment(settings().effects_source, names[0], !!markPartnerOf(texture)),
+               side: THREE.DoubleSide, transparent: false
+            });
+            viewportBackup.entries.push([texture.uuid, previous]);
+            viewportBackup.materials.push(material);
+            Project.materials[texture.uuid] = material;
          });
          if (!viewportBackup.entries.length) { viewportBackup = null; Blockbench.showQuickMessage('No shader textures found (set the "CosmeticSkin skin id" property on a texture).'); return; }
          Canvas.updateAllFaces && Canvas.updateAllFaces();
          const start = performance.now();
          const tick = () => {
             if (!viewportBackup || !viewportBackup.running) return;
-            viewportBackup.material.uniforms.time.value = (performance.now() - start) / 1000;
+            viewportBackup.materials.forEach(m => { m.uniforms.time.value = (performance.now() - start) / 1000; });
             Canvas.updateAllFaces && Canvas.updateAllFaces();
             setTimeout(tick, 66);
          };
@@ -401,7 +431,7 @@
       viewportBackup.running = false;
       try {
          viewportBackup.entries.forEach(([uuid, material]) => { Project.materials[uuid] = material; });
-         viewportBackup.material.dispose();
+         (viewportBackup.materials || []).forEach(m => m.dispose());
          Canvas.updateAllFaces && Canvas.updateAllFaces();
       } catch (error) { console.error(error); }
       viewportBackup = null;
@@ -444,7 +474,7 @@
       author: 'Erocavontic',
       description: 'Mark shader textures, write GLSL effects, preview them live and export a .bbmodel the CosmeticSkin server plugin imports automatically.',
       icon: 'auto_awesome',
-      version: '0.1.1',
+      version: '0.1.2',
       variant: 'both',
       min_version: '4.8.0',
       tags: ['Minecraft: Java Edition', 'Shaders'],
