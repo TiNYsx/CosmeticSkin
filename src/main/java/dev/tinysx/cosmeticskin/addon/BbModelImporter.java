@@ -428,7 +428,7 @@ public final class BbModelImporter {
       model.add("elements", outElements);
       JsonObject display = displayOf(obj(root, "display"));
       if (slot == AddonSlot.BACKPACK) {
-         lowerBackpack(display);
+         lowerBackpack(display, outElements);
       }
       if (display.size() > 0) {
          model.add("display", display);
@@ -577,26 +577,130 @@ public final class BbModelImporter {
    }
 
    /**
-    * HMCCosmetics/CosmeticsCore lift a worn backpack item so it does not cover the wearer's own view; unlowered, the model
-    * floats above the back. auto-rp-converter compensates with -35 (BACKPACK_WORN_DISPLAY_OFFSET_Y); these models are taller, so the default is -80.
+    * HMCCosmetics/CosmeticsCore lift a worn backpack item, so it floats unless the display is lowered. Minecraft clamps display
+    * translation to -80..80, which a big model needs more than; so (like auto-rp-converter's backpack variants) the geometry is
+    * scaled down around the display pivot and the display scale compensates, and whatever the clamp cannot reach is moved as
+    * geometry shift (which the display scale multiplies). Ported from renderers.py _backpack_self_2_transform.
     */
-   /** Added to the head display Y of BACKPACK models (config addon.backpack-offset-y); the result is clamped to Minecraft's -80..80. */
-   public static volatile double backpackOffsetY = -80.0;
+   public static volatile double backpackOffsetY = -115.0;
+   private static final double DISPLAY_PIVOT = 8.0;
+   private static final double DISPLAY_SCALE_MAX = 4.0;
+   private static final double GEOMETRY_SCALE_MIN = 0.5;
 
-   private static void lowerBackpack(JsonObject display) {
-      JsonObject head = display.has("head") ? display.getAsJsonObject("head") : new JsonObject();
-      JsonArray translation = head.has("translation") ? head.getAsJsonArray("translation") : new JsonArray();
-      if (translation.size() != 3) {
-         translation = new JsonArray();
-         translation.add(0);
-         translation.add(0);
-         translation.add(0);
+   private static double clampTranslation(double value) {
+      return Math.max(-80.0, Math.min(80.0, value));
+   }
+
+   private static double[] rotateAxis(double[] v, char axis, double degrees) {
+      double angle = Math.toRadians(degrees);
+      double sin = Math.sin(angle);
+      double cos = Math.cos(angle);
+      return switch (axis) {
+         case 'x' -> new double[] {v[0], v[1] * cos - v[2] * sin, v[1] * sin + v[2] * cos};
+         case 'y' -> new double[] {v[0] * cos + v[2] * sin, v[1], -v[0] * sin + v[2] * cos};
+         default -> new double[] {v[0] * cos - v[1] * sin, v[0] * sin + v[1] * cos, v[2]};
+      };
+   }
+
+   private static double[] displayRotate(double[] v, double[] angles, boolean inverse) {
+      if (inverse) {
+         return rotateAxis(rotateAxis(rotateAxis(v, 'x', -angles[0]), 'y', -angles[1]), 'z', -angles[2]);
       }
-      JsonArray lowered = new JsonArray();
-      lowered.add(translation.get(0));
-      lowered.add(round(Math.max(-80.0, Math.min(80.0, translation.get(1).getAsDouble() + backpackOffsetY))));
-      lowered.add(translation.get(2));
-      head.add("translation", lowered);
+      return rotateAxis(rotateAxis(rotateAxis(v, 'z', angles[2]), 'y', angles[1]), 'x', angles[0]);
+   }
+
+   private static double[] triple(JsonObject owner, String key, double fallback) {
+      double[] out = {fallback, fallback, fallback};
+      if (owner.has(key) && owner.get(key).isJsonArray() && owner.getAsJsonArray(key).size() == 3) {
+         for (int i = 0; i < 3; i++) {
+            out[i] = owner.getAsJsonArray(key).get(i).getAsDouble();
+         }
+      }
+      return out;
+   }
+
+   private static JsonArray point(double[] values, double scale, double[] shift) {
+      JsonArray out = new JsonArray();
+      for (int i = 0; i < 3; i++) {
+         out.add(round(values[i] * scale + shift[i]));
+      }
+      return out;
+   }
+
+   private static double[] asArray(JsonArray array) {
+      return new double[] {array.get(0).getAsDouble(), array.get(1).getAsDouble(), array.get(2).getAsDouble()};
+   }
+
+   private static void lowerBackpack(JsonObject display, JsonArray elements) {
+      JsonObject head = display.has("head") ? display.getAsJsonObject("head") : new JsonObject();
+      double[] translation = triple(head, "translation", 0.0);
+      double[] rotation = triple(head, "rotation", 0.0);
+      double baseScale = triple(head, "scale", 1.0)[0];
+      double[] target = {translation[0], translation[1] + backpackOffsetY, translation[2]};
+
+      double[] mins = {Double.MAX_VALUE, Double.MAX_VALUE, Double.MAX_VALUE};
+      double[] maxs = {-Double.MAX_VALUE, -Double.MAX_VALUE, -Double.MAX_VALUE};
+      for (JsonElement element : elements) {
+         JsonObject cube = element.getAsJsonObject();
+         double[] from = asArray(cube.getAsJsonArray("from"));
+         double[] to = asArray(cube.getAsJsonArray("to"));
+         for (int i = 0; i < 3; i++) {
+            mins[i] = Math.min(mins[i], Math.min(from[i], to[i]));
+            maxs[i] = Math.max(maxs[i], Math.max(from[i], to[i]));
+         }
+      }
+      boolean hasGeometry = elements.size() > 0;
+
+      double geometryScale = Math.max(GEOMETRY_SCALE_MIN, baseScale / DISPLAY_SCALE_MAX);
+      double displayScale = Math.min(DISPLAY_SCALE_MAX, baseScale / geometryScale);
+      double pivotShift = DISPLAY_PIVOT * (1.0 - geometryScale);
+      double[] required = new double[3];
+      for (int i = 0; i < 3; i++) {
+         required[i] = (target[i] - clampTranslation(target[i])) / displayScale;
+      }
+      double[] rotatedRequired = displayRotate(required, rotation, true);
+      double[] geometryShift = new double[3];
+      for (int i = 0; i < 3; i++) {
+         geometryShift[i] = pivotShift + rotatedRequired[i];
+      }
+      double[] legal = new double[3];
+      if (hasGeometry) {
+         for (int i = 0; i < 3; i++) {
+            double minShift = -16.0 - mins[i] * geometryScale;
+            double maxShift = 32.0 - maxs[i] * geometryScale;
+            geometryShift[i] = Math.max(minShift, Math.min(maxShift, geometryShift[i]));
+         }
+         double[] pivotDelta = new double[3];
+         for (int i = 0; i < 3; i++) {
+            pivotDelta[i] = geometryShift[i] - pivotShift;
+         }
+         double[] actual = displayRotate(pivotDelta, rotation, false);
+         for (int i = 0; i < 3; i++) {
+            legal[i] = clampTranslation(target[i] - actual[i] * displayScale);
+         }
+         for (JsonElement element : elements) {
+            JsonObject cube = element.getAsJsonObject();
+            cube.add("from", point(asArray(cube.getAsJsonArray("from")), geometryScale, geometryShift));
+            cube.add("to", point(asArray(cube.getAsJsonArray("to")), geometryScale, geometryShift));
+            if (cube.has("rotation") && cube.get("rotation").isJsonObject() && cube.getAsJsonObject("rotation").has("origin")) {
+               JsonObject cubeRotation = cube.getAsJsonObject("rotation");
+               cubeRotation.add("origin", point(asArray(cubeRotation.getAsJsonArray("origin")), geometryScale, geometryShift));
+            }
+         }
+      } else {
+         for (int i = 0; i < 3; i++) {
+            legal[i] = clampTranslation(target[i]);
+         }
+         displayScale = baseScale;
+      }
+      JsonArray translationOut = new JsonArray();
+      JsonArray scaleOut = new JsonArray();
+      for (int i = 0; i < 3; i++) {
+         translationOut.add(round(legal[i]));
+         scaleOut.add(round(displayScale));
+      }
+      head.add("translation", translationOut);
+      head.add("scale", scaleOut);
       display.add("head", head);
    }
 

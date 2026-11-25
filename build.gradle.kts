@@ -3,7 +3,7 @@ plugins {
 }
 
 group = "dev.tinysx"
-version = "0.4.10"
+version = "0.4.11"
 
 repositories {
     mavenCentral()

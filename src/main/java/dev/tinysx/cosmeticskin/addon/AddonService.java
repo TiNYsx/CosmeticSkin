@@ -84,7 +84,7 @@ public final class AddonService {
       if (!settings.enabled()) {
          return null;
       }
-      BbModelImporter.backpackOffsetY = this.plugin.getConfig().getDouble("addon.backpack-offset-y", -80.0);
+      BbModelImporter.backpackOffsetY = this.plugin.getConfig().getDouble("addon.backpack-offset-y", -115.0);
       BbModelImporter.Result result = BbModelImporter.importAll(settings.bbmodelDirectory(), this.data().resolve("assets"), settings.material());
       Path generated = this.data().resolve("effects.generated.glsl");
       if (result.effectsSource().isBlank()) {
