@@ -20,7 +20,8 @@ public final class AddonPlanner {
       String material,
       CmdAllocator allocator,
       Set<Integer> taken,
-      List<String> warnings
+      List<String> warnings,
+      java.util.function.Predicate<String> hasSelfModel
    ) {
       List<AddonEntry> entries = new ArrayList<>();
       for (BbModelImporter.ImportedCosmetic cosmetic : cosmetics) {
@@ -35,7 +36,8 @@ public final class AddonPlanner {
             String key = first ? cosmetic.id() : cosmetic.id() + "_" + variant;
             int cmd = allocator.allocate(cosmetic.id() + "/" + variant, taken);
             String name = first ? cosmetic.displayName() : cosmetic.displayName() + " (" + variant.replace('_', ' ') + ")";
-            entries.add(new AddonEntry(key, cosmetic.id(), variant, name, cosmetic.slot(), material, cmd, cosmetic.permission()));
+            int selfCmd = cosmetic.slot() == AddonSlot.BACKPACK && hasSelfModel.test(cosmetic.id()) ? allocator.allocate(cosmetic.id() + "/" + variant + "/self", taken) : AddonEntry.NO_SELF;
+            entries.add(new AddonEntry(key, cosmetic.id(), variant, name, cosmetic.slot(), material, cmd, cosmetic.permission(), selfCmd));
             first = false;
          }
       }

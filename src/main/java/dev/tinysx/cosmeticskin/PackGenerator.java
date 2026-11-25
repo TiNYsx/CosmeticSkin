@@ -409,6 +409,10 @@ public final class PackGenerator {
          int selector = skin.procedural() ? textureSkins.size() + effects.indexOf(skin.effect()) : selectors.get(cosmetic.id() + "/" + skin.id());
          String modelId = cosmetic.modelPath().substring(0, cosmetic.modelPath().length() - ".json".length());
          entries.add(new ItemDefinitionWriter.Entry(entry.cmd(), cosmetic.namespace() + ":" + modelId, ItemDefinitionWriter.selectorColor(selector)));
+         if (entry.hasSelf() && cosmetic.hasSelfModel()) {
+            String selfId = cosmetic.selfModelPath().substring(0, cosmetic.selfModelPath().length() - ".json".length());
+            entries.add(new ItemDefinitionWriter.Entry(entry.selfCmd(), cosmetic.namespace() + ":" + selfId, ItemDefinitionWriter.selectorColor(selector)));
+         }
       }
       if (!entries.isEmpty()) {
          this.writeText(
@@ -723,6 +727,13 @@ public final class PackGenerator {
       model = this.remapSkinUvsToFirstAtlasCell(model, cosmetic.id(), atlas)
          .replaceAll("(\"texture\"\\s*:\\s*\"#skin\")(?!\\s*,\\s*\"tintindex\"\\s*:)", "$1, \"tintindex\": 0");
       this.writeText(zip, "assets/" + cosmetic.namespace() + "/models/" + cosmetic.modelPath(), model);
+      if (cosmetic.hasSelfModel()) {
+         String self = Files.readString(cosmetic.selfModelFile(), StandardCharsets.UTF_8)
+            .replaceAll("(\"skin\"\\s*:\\s*)\"[^\"]*\"", "$1\"cosmeticskin:skin_atlas\"");
+         self = this.remapSkinUvsToFirstAtlasCell(self, cosmetic.id(), atlas)
+            .replaceAll("(\"texture\"\\s*:\\s*\"#skin\")(?!\\s*,\\s*\"tintindex\"\\s*:)", "$1, \"tintindex\": 0");
+         this.writeText(zip, "assets/" + cosmetic.namespace() + "/models/" + cosmetic.selfModelPath(), self);
+      }
       String modelId = cosmetic.modelPath().substring(0, cosmetic.modelPath().length() - ".json".length());
       String itemDefinition = "{\n  \"model\": {\n    \"type\": \"minecraft:model\",\n    \"model\": \""
          + cosmetic.namespace()
@@ -780,6 +791,9 @@ public final class PackGenerator {
             cosmetic.namespace(), ignored -> new PackGenerator.NamespaceAssets(cosmetic.namespaceRoot(), new HashSet<>())
          );
          assets.generatedModels().add(cosmetic.modelPath());
+         if (cosmetic.hasSelfModel()) {
+            assets.generatedModels().add(cosmetic.selfModelPath());
+         }
       }
 
       for (Entry<String, PackGenerator.NamespaceAssets> entry : namespaces.entrySet()) {

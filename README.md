@@ -69,6 +69,8 @@ vec4 bw_wing(vec4 base, vec2 uv, float time) {
 
 For `BACKPACK` models the importer lowers the worn display by 35 (the same offset auto-rp-converter uses), because HMCCosmetics/CosmeticsCore lift the item so it does not cover the wearer's view.
 
+**CosmeticsCore backpacks.** With `addon.provider: COSMETICSCORE` each backpack gets the keys CosmeticsCore expects for modern clients: `wear` and `normal_2` (the public model) and `self` / `self_2` (a second, lower model only the wearer sees, so it stays out of their own view). The wearer-only model is generated as `<id>_self.json` and has its own custom-model-data number. `addon.backpack-self-offset-y` (default -51, the auto-rp-converter value) is the extra drop for it; it cannot go lower than the model's geometry allows, so very tall models may still need a smaller display scale in Blockbench.
+
 The filter is applied to the cosmetic's `default` skin, or its first texture skin when there is none. Below 26.1 (no item shader) filter skins are skipped like other effects.
 
 A texture is a **shader/atlas skin** only when it carries the texture property `cosmeticskin_skin` (its value is the skin id). Texture names are ignored. Skin textures need power-of-two dimensions. If effects exist but no texture is flagged, all textured faces use the shader. Other textures stay normal model textures.

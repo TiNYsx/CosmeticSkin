@@ -43,6 +43,9 @@ addon:
   # Lower it more if the model is still too high, raise it toward 0 if it sits too low.
   # Run /cosmeticskin reload after changing it.
   backpack-offset-y: -115
+  # CosmeticsCore only: extra drop for the wearer-only "self" backpack model, on top of backpack-offset-y,
+  # so the cosmetic stays out of the wearer's own view. It can only go as low as the model's geometry allows.
+  backpack-self-offset-y: -51
   # Vanilla material used for every shader cosmetic. Pick one NO other plugin uses,
   # so no item definition has to be shared. It never has to be obtainable normally.
   material: ECHO_SHARD

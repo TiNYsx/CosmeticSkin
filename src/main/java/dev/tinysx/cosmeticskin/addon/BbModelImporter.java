@@ -427,11 +427,15 @@ public final class BbModelImporter {
       model.add("textures", modelTextures);
       model.add("elements", outElements);
       JsonObject display = displayOf(obj(root, "display"));
-      if (slot == AddonSlot.BACKPACK) {
-         lowerBackpack(display, outElements);
-      }
       if (display.size() > 0) {
          model.add("display", display);
+      }
+      if (slot == AddonSlot.BACKPACK) {
+         // CosmeticsCore also wants a wearer-only "self" model that stays out of the wearer's own view: <id>_self.json
+         JsonObject selfModel = model.deepCopy();
+         lowerBackpack(model, backpackOffsetY, GEOMETRY_SCALE_MIN);
+         lowerBackpack(selfModel, backpackOffsetY + backpackSelfOffsetY, SELF_GEOMETRY_SCALE_MIN);
+         stage.files.put("models/" + id + "_self.json", (GSON.toJson(selfModel) + "\n").getBytes(StandardCharsets.UTF_8));
       }
       stage.files.put("models/" + id + ".json", (GSON.toJson(model) + "\n").getBytes(StandardCharsets.UTF_8));
 
@@ -631,12 +635,19 @@ public final class BbModelImporter {
       return new double[] {array.get(0).getAsDouble(), array.get(1).getAsDouble(), array.get(2).getAsDouble()};
    }
 
-   private static void lowerBackpack(JsonObject display, JsonArray elements) {
+   /** Extra drop for the wearer-only CosmeticsCore model (config addon.backpack-self-offset-y); auto-rp-converter BACKPACK_SELF_2_WORLD_OFFSET_Y. */
+   public static volatile double backpackSelfOffsetY = -51.0;
+   private static final double SELF_GEOMETRY_SCALE_MIN = 0.25;
+
+   private static void lowerBackpack(JsonObject model, double offsetY, double geometryScaleMin) {
+      JsonObject display = model.has("display") ? model.getAsJsonObject("display") : new JsonObject();
+      JsonArray elements = model.has("elements") ? model.getAsJsonArray("elements") : new JsonArray();
+      model.add("display", display);
       JsonObject head = display.has("head") ? display.getAsJsonObject("head") : new JsonObject();
       double[] translation = triple(head, "translation", 0.0);
       double[] rotation = triple(head, "rotation", 0.0);
       double baseScale = triple(head, "scale", 1.0)[0];
-      double[] target = {translation[0], translation[1] + backpackOffsetY, translation[2]};
+      double[] target = {translation[0], translation[1] + offsetY, translation[2]};
 
       double[] mins = {Double.MAX_VALUE, Double.MAX_VALUE, Double.MAX_VALUE};
       double[] maxs = {-Double.MAX_VALUE, -Double.MAX_VALUE, -Double.MAX_VALUE};
@@ -651,7 +662,7 @@ public final class BbModelImporter {
       }
       boolean hasGeometry = elements.size() > 0;
 
-      double geometryScale = Math.max(GEOMETRY_SCALE_MIN, baseScale / DISPLAY_SCALE_MAX);
+      double geometryScale = Math.max(geometryScaleMin, baseScale / DISPLAY_SCALE_MAX);
       double displayScale = Math.min(DISPLAY_SCALE_MAX, baseScale / geometryScale);
       double pivotShift = DISPLAY_PIVOT * (1.0 - geometryScale);
       double[] required = new double[3];

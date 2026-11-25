@@ -84,6 +84,7 @@ public final class AddonService {
       if (!settings.enabled()) {
          return null;
       }
+      BbModelImporter.backpackSelfOffsetY = this.plugin.getConfig().getDouble("addon.backpack-self-offset-y", -51.0);
       BbModelImporter.backpackOffsetY = this.plugin.getConfig().getDouble("addon.backpack-offset-y", -115.0);
       BbModelImporter.Result result = BbModelImporter.importAll(settings.bbmodelDirectory(), this.data().resolve("assets"), settings.material());
       Path generated = this.data().resolve("effects.generated.glsl");
@@ -99,6 +100,11 @@ public final class AddonService {
    }
 
    /** Step 2 (after the registry loads): allocate custom-model-data, scan for conflicts, build the request for the pack generator. */
+   private static boolean isCosmeticsCore(String provider) {
+      String name = provider == null ? "" : provider.trim().toUpperCase(java.util.Locale.ROOT);
+      return name.equals("CMC") || name.equals("COSMETICSCORE") || name.equals("COSMETICS_CORE");
+   }
+
    public AddonPackRequest planPack(CosmeticRegistry registry, BbModelImporter.Result imported, boolean shaderAvailable) throws IOException {
       Settings settings = this.settings();
       if (!settings.enabled()) {
@@ -127,7 +133,7 @@ public final class AddonService {
       Set<Integer> taken = ItemDefinitionWriter.thresholds(existing.orElse(null));
 
       CmdAllocator allocator = new CmdAllocator(this.data().resolve("addon-cmd.properties"), settings.cmdStart());
-      List<AddonEntry> entries = AddonPlanner.plan(toExport, id -> skinIds(registry, id, shaderAvailable), settings.material(), allocator, taken, warnings);
+      List<AddonEntry> entries = AddonPlanner.plan(toExport, id -> skinIds(registry, id, shaderAvailable), settings.material(), allocator, taken, warnings, id -> isCosmeticsCore(settings.provider()) && registry.cosmetic(id) != null && registry.cosmetic(id).hasSelfModel());
       allocator.save();
       warnings.forEach(message -> this.log.warning("[addon] " + message));
 

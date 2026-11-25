@@ -47,9 +47,15 @@ public final class CosmeticsCoreAdapter implements ProviderAdapter {
          yaml.append("    type: ").append(entry.slot().cosmeticsCoreType()).append('\n');
          yaml.append("    model:\n");
          yaml.append("      gui: ").append(item).append('\n');
-         yaml.append("      normal: ").append(item).append('\n');
+         yaml.append("      wear: ").append(item).append('\n');
          if (entry.slot() == AddonSlot.BACKPACK) {
-            yaml.append("      self: ").append(item).append('\n');
+            yaml.append("      normal_2: ").append(item).append('\n');
+            if (entry.hasSelf()) {
+               // wearer-only model that stays out of the wearer's own view (self = clients <= 1.20.1, self_2 = newer)
+               String selfItem = entry.material() + ":" + entry.selfCmd();
+               yaml.append("      self: ").append(selfItem).append('\n');
+               yaml.append("      self_2: ").append(selfItem).append('\n');
+            }
          }
          yaml.append("    dye:\n      enabled: false\n");
          if (entry.slot() == AddonSlot.BALLOON) {

@@ -98,6 +98,20 @@ public record CosmeticDefinition(
       this(id, namespace, modelPath, material, customModelData, displayName, namespaceRoot, modelFile, equipmentSlot, type, attachment, "", skins);
    }
 
+   /** Model path of the optional wearer-only "self" model: {@code <model>_self.json} next to the main model (CosmeticsCore backpacks). */
+   public String selfModelPath() {
+      return this.modelPath.substring(0, this.modelPath.length() - ".json".length()) + "_self.json";
+   }
+
+   public Path selfModelFile() {
+      String name = this.modelFile.getFileName().toString();
+      return this.modelFile.resolveSibling(name.substring(0, name.length() - ".json".length()) + "_self.json");
+   }
+
+   public boolean hasSelfModel() {
+      return java.nio.file.Files.isRegularFile(this.selfModelFile());
+   }
+
    public SkinDefinition skin(String skinId) {
       return this.skins.stream().filter(skin -> skin.id().equals(skinId)).findFirst().orElse(null);
    }
