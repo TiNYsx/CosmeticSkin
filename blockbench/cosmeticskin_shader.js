@@ -471,7 +471,7 @@
 
    Plugin.register(PLUGIN_ID, {
       title: 'CosmeticSkin Shader',
-      author: 'Erocavontic',
+      author: 'tinysx',
       description: 'Mark shader textures, write GLSL effects, preview them live and export a .bbmodel the CosmeticSkin server plugin imports automatically.',
       icon: 'auto_awesome',
       version: '0.1.2',

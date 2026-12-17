@@ -1,0 +1,61 @@
+[CENTER][IMG]https://raw.githubusercontent.com/TiNYsx/CosmeticSkin/main/docs/spigot/banner.png[/IMG][/CENTER]
+
+[B]CosmeticSkin[/B] is an add-on for HMCCosmetics and CosmeticsCore that gives your cosmetic models texture and shader variants. Import your [I].bbmodel[/I] files and generate the models, textures, resource pack and provider configuration from one place.
+
+[CENTER][IMG]https://raw.githubusercontent.com/TiNYsx/CosmeticSkin/main/docs/spigot/information.png[/IMG][/CENTER]
+
+CosmeticSkin handles the skins and generated assets, while your cosmetics plugin handles the player's cosmetics. It does not include a standalone wardrobe.
+
+Use ordinary texture skins, add procedural effects, or mark just part of a texture so the effect only appears where you want it. The generated variants can share the same model.
+
+[CENTER][IMG]https://raw.githubusercontent.com/TiNYsx/CosmeticSkin/main/docs/spigot/functions.png[/IMG][/CENTER]
+
+[LIST]
+[*][B]Blockbench model imports[/B] - put [I].bbmodel[/I] files in the configured folder. Optional subfolders group models into packs.
+[*][B]Texture and shader skins[/B] - make different appearances for a cosmetic without rebuilding its geometry for every appearance.
+[*][B]Selective shader areas[/B] - use a matching [I]_mark[/I] texture to control which pixels receive the effect.
+[*][B]Editable effects[/B] - configure GLSL effects and texture filters in the effect files or model metadata.
+[*][B]Provider config generation[/B] - export cosmetics for HMCCosmetics or CosmeticsCore. Generated files are marked so unrelated existing configs are not overwritten.
+[*][B]Resource-pack workflow[/B] - generate a pack and configure export into Nexo, Oraxen or ItemsAdder, or serve the generated pack directly.
+[*][B]Model folder watcher[/B] - rebuild after a model is added or changed, with a configurable interval.
+[*][B]Optional Blockbench tools[/B] - the included plugin adds settings, an approximate shader preview and export tools.
+[/LIST]
+
+[CENTER][IMG]https://raw.githubusercontent.com/TiNYsx/CosmeticSkin/main/docs/spigot/compatibility.png[/IMG][/CENTER]
+
+[LIST]
+[*][B]Minecraft 1.21 - 1.21.11[/B] - texture skins. Procedural shader effects are skipped on these versions.
+[*][B]Minecraft 26.1 - 26.3[/B] - shader skins and procedural effects, with version-specific shader output.
+[*][B]Cosmetics providers[/B] - HMCCosmetics or CosmeticsCore. Slot availability depends on the provider; CosmeticsCore does not provide the off-hand slot used here.
+[*][B]Shader conflicts[/B] - other packs that replace the item shader may conflict. CosmeticSkin can warn or stop the build; it does not automatically patch conflicting shaders together.
+[/LIST]
+
+[B]Current verification:[/B] The repository documents server-side checks on Paper 1.21.11. In-client shader rendering, provider loading and pack-integration testing are still pending; the full version range above describes the generated output targets.
+
+[CENTER][IMG]https://raw.githubusercontent.com/TiNYsx/CosmeticSkin/main/docs/spigot/installation.png[/IMG][/CENTER]
+
+[B]Requires:[/B] Java 21+, Paper and your chosen cosmetics provider. Players need the generated resource pack. Use Minecraft 26.1+ for shader effects.
+
+[LIST=1]
+[*]Place the CosmeticSkin jar in your server's [I]plugins/[/I] folder and start the server to create its config.
+[*]Set [I]addon.enabled: true[/I] and choose [I]addon.provider: HMC[/I] or [I]COSMETICSCORE[/I].
+[*]Choose your pack integration, or configure the pack server's public URL so players can reach it.
+[*]Put your models in [I]plugins/CosmeticSkin/bbmodels/[/I]. See the repository for the model metadata and texture setup.
+[*]Run [I]/cosmeticskin reload[/I], then [I]/cosmeticskin validate[/I] and check the generated output.
+[/LIST]
+
+[B]Commands[/B]
+[LIST]
+[*][I]/cosmeticskin reload[/I] - reload and regenerate the pack. Permission: [I]cosmeticskin.reload[/I].
+[*][I]/cosmeticskin validate[/I] - validate the configured cosmetics. Permission: [I]cosmeticskin.reload[/I].
+[*][I]/cosmeticskin give <item> <skin>[/I] (optional player argument) - give a cosmetic skin on Minecraft 26.1+. Permission: [I]cosmeticskin.give[/I]. On older versions, distribute cosmetics through your provider.
+[/LIST]
+You can also use [I]/cskin[/I].
+
+[CENTER][IMG]https://raw.githubusercontent.com/TiNYsx/CosmeticSkin/main/docs/spigot/end.png[/IMG][/CENTER]
+
+If you encounter a problem, please report it on [URL='https://github.com/TiNYsx/CosmeticSkin/issues']GitHub[/URL]. Suggestions are welcome too. Thank you for trying my plugin!
+
+with love from TiNY <3
+
+[URL='https://github.com/TiNYsx/CosmeticSkin']Source code and setup guide[/URL] | [URL='https://github.com/TiNYsx/CosmeticSkin/issues']Issues and suggestions[/URL]
