@@ -329,7 +329,7 @@ public final class AddonService {
       }
       try (Stream<Path> walk = Files.walk(directory, 2)) {
          return walk.filter(Files::isRegularFile)
-            .filter(path -> path.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".bbmodel"))
+            .filter(path -> { String n = path.getFileName().toString().toLowerCase(Locale.ROOT); return n.endsWith(".bbmodel") || n.equals("pack.yml"); })
             .sorted()
             .map(path -> {
                try {
