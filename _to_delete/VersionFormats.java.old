@@ -1,0 +1,29 @@
+package dev.tinysx.cosmeticskin;
+
+import dev.tinysx.cosmeticskin.model.PackFormat;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Map.Entry;
+
+public final class VersionFormats {
+   private static final Map<String, PackFormat> FORMATS = new LinkedHashMap<>();
+
+   private VersionFormats() {
+   }
+
+   public static Optional<PackFormat> detect(String minecraftVersion, int override) {
+      if (override > 0) {
+         return Optional.of(new PackFormat(override, 0));
+      } else {
+         PackFormat exact = FORMATS.get(minecraftVersion);
+         return exact != null
+            ? Optional.of(exact)
+            : FORMATS.entrySet().stream().filter(entry -> minecraftVersion.startsWith(entry.getKey() + "-")).map(Entry::getValue).findFirst();
+      }
+   }
+
+   static {
+      FORMATS.put("26.2", new PackFormat(88, 0));
+   }
+}
