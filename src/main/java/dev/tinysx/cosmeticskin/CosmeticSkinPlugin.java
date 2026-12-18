@@ -9,7 +9,6 @@ import dev.tinysx.cosmeticskin.model.SkinDefinition;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -60,6 +59,7 @@ public final class CosmeticSkinPlugin extends JavaPlugin implements Listener, Ta
          if (profile.hasShader()) {
             this.itemFactory = new CosmeticItemFactory(this);
          }
+         this.addon.prepareBbmodelFolders();
          if (!this.getConfig().getBoolean("addon.enabled", false)) {
             // The demo cosmetic and the bundled effects would only add noise (and id clashes) to a pack built from .bbmodel files.
             this.prepareExampleFiles();
@@ -68,6 +68,11 @@ public final class CosmeticSkinPlugin extends JavaPlugin implements Listener, Ta
          Objects.requireNonNull(this.getCommand("cosmeticskin"), "cosmeticskin command").setExecutor(this);
          Objects.requireNonNull(this.getCommand("cosmeticskin"), "cosmeticskin command").setTabCompleter(this);
          Bukkit.getPluginManager().registerEvents(this, this);
+         if (dev.tinysx.cosmeticskin.compat.NativePacketsOrderGuard.wanted(this.getConfig().getString("compat.native-packets-order-guard", "AUTO"))) {
+            Bukkit.getPluginManager().registerEvents(
+               new dev.tinysx.cosmeticskin.compat.NativePacketsOrderGuard(this, this.getConfig().getLong("compat.order-guard-timeout-ms", 100L)), this);
+            this.getLogger().info("[compat] NativePackets inbound order guard active (compat.native-packets-order-guard).");
+         }
          try {
             this.rebuild();
          } catch (Exception var2) {
@@ -83,10 +88,26 @@ public final class CosmeticSkinPlugin extends JavaPlugin implements Listener, Ta
    private void migrateConfig() {
       int savedVersion = this.getConfig().contains("config-version", true) ? this.getConfig().getInt("config-version") : 0;
       this.getConfig().options().copyDefaults(true);
+      boolean changed = false;
       if (savedVersion < 3) {
-         this.getConfig().set("config-version", 3);
-         this.saveConfig();
          this.getLogger().info("Updated config.yml defaults to version 3 (adds addon: and integration: sections).");
+         changed = true;
+      }
+      if (savedVersion < 4) {
+         // 8163 is ItemsAdder's default pack port, so the old default clashed with it. Only the old default values are moved.
+         if (this.getConfig().getInt("http.port", 28163) == 8163) {
+            this.getConfig().set("http.port", 28163);
+            String url = this.getConfig().getString("http.public-url", "");
+            if (url != null && url.contains(":8163/")) {
+               this.getConfig().set("http.public-url", url.replace(":8163/", ":28163/"));
+            }
+            this.getLogger().info("Moved the pack web server from port 8163 (ItemsAdder's default) to 28163. Open that port instead of 8163 if players connect from outside.");
+         }
+         changed = true;
+      }
+      if (changed) {
+         this.getConfig().set("config-version", 4);
+         this.saveConfig();
       }
    }
 
@@ -142,95 +163,43 @@ public final class CosmeticSkinPlugin extends JavaPlugin implements Listener, Ta
       }
    }
 
+   /**
+    * The effects folder is the only thing this needs to know about: a folder that does not exist yet (and no effects.glsl) is a fresh install and gets the
+    * bundled effects, one file each. An existing folder is never refilled, so deleting effects stays deleted without any marker file. docs/effects-folder.md
+    */
    private void prepareDefaultEffects() {
       Path data = this.getDataFolder().toPath();
-      Path marker = data.resolve(".effects-installed-v1");
-      Path effects = data.resolve("effects.glsl");
-
+      Path folder = data.resolve("effects");
+      Path readme = folder.resolve("README.txt");
       try {
          Files.createDirectories(data);
-         if (!Files.exists(marker)) {
-            if (!Files.exists(effects)) {
-               this.writeEffectsAtomically(effects, PackGenerator.defaultEffectsSource());
-            }
-
-            Files.writeString(marker, "Bundled procedural effects installed once by CosmeticSkin 0.3.1.\n", StandardCharsets.UTF_8);
+         boolean fresh = !Files.exists(folder) && !Files.exists(data.resolve("effects.glsl"));
+         Files.createDirectories(folder);
+         if (fresh) {
+            EffectSplitter.installDefaults(folder, PackGenerator.defaultEffectsSource());
          }
-
-         this.migrateLenticularOreEffect(data, effects);
-         this.migrateSmoothLenticularOreEffect(data, effects);
-      } catch (IOException var5) {
-         throw new IllegalStateException("Could not install editable effects.glsl", var5);
-      }
-   }
-
-   private void migrateLenticularOreEffect(Path data, Path effects) throws IOException {
-      Path marker = data.resolve(".effects-lenticular-ore-installed-v1");
-      if (!Files.exists(marker)) {
-         if (Files.isRegularFile(effects)) {
-            ProceduralEffectFile parsed = ProceduralEffectFile.load(effects);
-            boolean alreadyPresent = parsed.effects().stream().anyMatch(effect -> effect.id().equals("lenticular_ore"));
-            if (!alreadyPresent) {
-               String migrated = parsed.source()
-                  + (parsed.source().isBlank() ? "" : "\n")
-                  + "// Added once by CosmeticSkin 0.3.2. Delete or edit this function freely.\n"
-                  + PackGenerator.defaultEffectFunction("lenticular_ore");
-               this.writeEffectsAtomically(effects, migrated);
-            }
+         if (!Files.exists(readme)) {
+            Files.writeString(readme, String.join("\n",
+               "Drop effect files here: one or more GLSL functions per .glsl file, then run /cosmeticskin reload.",
+               "Every effect applies to every cosmetic automatically (a variant per effect).",
+               "",
+               "  vec3 my_effect(vec2 uv, float time) { ... }                       paints the whole face (or the marked/tinted pixels)",
+               "  vec4 my_filter(vec4 base, vec2 uv, float time) { ... }            recolours the texture pixel",
+               "",
+               "- The function name is the effect id and must be unique across all files and effects.glsl.",
+               "- Files whose name starts with _ are read first: use them for helper functions other files need.",
+               "- Rename a file to something not ending in .glsl (for example my_effect.glsl.off) to switch it off.",
+               "- Sub folders (up to 3 levels) are read too. No #version, uniform, main or sampler declarations.",
+               "- effects.glsl in the plugin folder is still read as well.",
+               "- Details: docs/effects-folder.md in the project, and docs/limits.md for the 253 effect limit.",
+               ""), StandardCharsets.UTF_8);
          }
-
-         Files.writeString(marker, "Lenticular ore default checked once by CosmeticSkin 0.3.2.\n", StandardCharsets.UTF_8);
-      }
-   }
-
-   private void migrateSmoothLenticularOreEffect(Path data, Path effects) throws IOException {
-      Path marker = data.resolve(".effects-lenticular-ore-smooth-v1");
-      if (!Files.exists(marker)) {
-         if (Files.isRegularFile(effects)) {
-            String source = Files.readString(effects, StandardCharsets.UTF_8);
-            String legacyLine = "float angleBand = floor(fract(horizontalAngle + verticalAngle * 0.22) * 7.0);";
-            if (source.contains(legacyLine)) {
-               String migrated = this.replaceEffectFunction(source, "lenticular_ore", PackGenerator.defaultEffectFunction("lenticular_ore"));
-               this.writeEffectsAtomically(effects, migrated);
-            }
+         // Marker files of the one-time effects.glsl migrations of 0.3.x; nothing reads them any more.
+         for (String leftover : List.of(".effects-installed-v1", ".effects-lenticular-ore-installed-v1", ".effects-lenticular-ore-smooth-v1")) {
+            Files.deleteIfExists(data.resolve(leftover));
          }
-
-         Files.writeString(marker, "Smooth lenticular ore migration checked once by CosmeticSkin 0.3.3.\n", StandardCharsets.UTF_8);
-      }
-   }
-
-   private String replaceEffectFunction(String source, String effectId, String replacement) throws IOException {
-      String signature = "vec3 " + effectId + "(vec2 uv, float time)";
-      int start = source.indexOf(signature);
-      if (start < 0) {
-         return source;
-      } else {
-         int openingBrace = source.indexOf(123, start + signature.length());
-         int depth = 0;
-
-         for (int index = openingBrace; index < source.length(); index++) {
-            char character = source.charAt(index);
-            if (character == '{') {
-               depth++;
-            } else if (character == '}') {
-               if (--depth == 0) {
-                  return source.substring(0, start) + replacement.stripTrailing() + source.substring(index + 1);
-               }
-            }
-         }
-
-         throw new IOException("Could not migrate incomplete lenticular_ore function in effects.glsl.");
-      }
-   }
-
-   private void writeEffectsAtomically(Path effects, String source) throws IOException {
-      Path temporary = effects.resolveSibling("effects.glsl.installing");
-      Files.writeString(temporary, source, StandardCharsets.UTF_8);
-
-      try {
-         Files.move(temporary, effects, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-      } catch (AtomicMoveNotSupportedException var5) {
-         Files.move(temporary, effects, StandardCopyOption.REPLACE_EXISTING);
+      } catch (IOException exception) {
+         throw new IllegalStateException("Could not prepare the effects folder", exception);
       }
    }
 
@@ -251,8 +220,15 @@ public final class CosmeticSkinPlugin extends JavaPlugin implements Listener, Ta
       this.reloadConfig();
       Path data = this.getDataFolder().toPath();
       BbModelImporter.Result importedBbModels = this.addon.importBbModels();
-      ProceduralEffectFile effectFile = ProceduralEffectFile.loadAll(data.resolve("effects.glsl"), data.resolve("effects.generated.glsl"));
+      this.lastImportErrors = importedBbModels == null ? List.of() : importedBbModels.errors();
+      ProceduralEffectFile effectFile = ProceduralEffectFile.loadAll(data.resolve("effects.glsl"), data.resolve("effects.generated.glsl"), data.resolve("effects"));
       CosmeticRegistry loadedRegistry = CosmeticRegistry.load(data.resolve("assets"), effectFile);
+      java.util.Set<String> usedPictures = effectFile.usedImages().stream().map(dev.tinysx.cosmeticskin.model.EffectImage::name).collect(java.util.stream.Collectors.toSet());
+      effectFile.images().stream().filter(image -> !usedPictures.contains(image.name())).forEach(
+         image -> this.getLogger().info("Picture " + image.name() + ".png in the effects folder is not used by any effect (no image_" + image.name() + "() call), so it is left out of the pack.")
+      );
+      loadedRegistry.warnings().forEach(warning -> this.getLogger().warning(warning));
+      loadedRegistry.useSlots(new SelectorSlots(data.resolve("selector-slots.properties")).assign(loadedRegistry.selectorKeys()));
       int override = this.getConfig().getInt("pack-format-override", 0);
       String minecraftVersion = Bukkit.getMinecraftVersion();
       VersionProfile profile = VersionProfile.detect(minecraftVersion, override)
@@ -262,11 +238,16 @@ public final class CosmeticSkinPlugin extends JavaPlugin implements Listener, Ta
             )
          );
       PackFormat format = profile.format();
-      PackGenerator generator = new PackGenerator(data.resolve("generated"));
+      PackGenerator generator = new PackGenerator(data.resolve("generated")).withSlots(loadedRegistry.slots()).withImages(effectFile.images());
       AddonPackRequest addonRequest = this.addon.planPack(loadedRegistry, importedBbModels, profile.hasShader());
       PackBuildResult builtPack = generator.build(loadedRegistry.all(), profile, addonRequest);
+      boolean wasHostingOwnPack = this.currentPackId != null && !this.packDeliveredByAnotherPlugin;
       this.packDeliveredByAnotherPlugin = this.addon.deliver(builtPack, addonRequest);
       if (this.packDeliveredByAnotherPlugin) {
+         if (wasHostingOwnPack) {
+            // Players who joined before the pack moved to ItemsAdder/Nexo/Oraxen still carry our standalone copy, stacked under theirs.
+            this.removeOwnPackFromOnlinePlayers(this.currentPackId);
+         }
          this.stopHttpServer();
       } else {
          this.hostFailed = false;
@@ -275,7 +256,7 @@ public final class CosmeticSkinPlugin extends JavaPlugin implements Listener, Ta
          } catch (IOException | RuntimeException hostFailure) {
             this.hostFailed = true;
             // The pack is built either way; a busy port must not take the whole plugin down.
-            this.getLogger().warning("Could not start the built-in pack web server on port " + this.getConfig().getInt("http.port", 8163) + " ("
+            this.getLogger().warning("Could not start the built-in pack web server on port " + this.getConfig().getInt("http.port", 28163) + " ("
                + hostFailure.getMessage() + "). Players will not receive the pack from CosmeticSkin until you change http.port, "
                + "or set http.enabled: false if another plugin (ItemsAdder, Nexo, Oraxen, another server) hosts your pack.");
          }
@@ -337,7 +318,7 @@ public final class CosmeticSkinPlugin extends JavaPlugin implements Listener, Ta
          this.stopHttpServer();
       } else {
          String bindAddress = this.getConfig().getString("http.bind-address", "0.0.0.0");
-         int port = this.getConfig().getInt("http.port", 8163);
+         int port = this.getConfig().getInt("http.port", 28163);
          if (this.httpServer != null && this.httpServer.serves(bindAddress, port)) {
             this.httpServer.update(pack);
          } else {
@@ -391,11 +372,22 @@ public final class CosmeticSkinPlugin extends JavaPlugin implements Listener, Ta
    }
 
    @EventHandler
+   public void onPackStatus(org.bukkit.event.player.PlayerResourcePackStatusEvent event) {
+      this.getLogger().info("[pack] " + event.getPlayer().getName() + " -> " + event.getStatus() + " (pack " + event.getID() + (event.getID().equals(this.currentPackId) ? ", ours" : ", not ours") + ")");
+   }
+
+   @EventHandler
    public void onJoin(PlayerJoinEvent event) {
       if (this.getConfig().getBoolean("resource-pack.send-on-join", true)) {
          Player player = event.getPlayer();
          player.getScheduler().runDelayed(this, ignored -> this.sendPack(player), null, 10L);
       }
+   }
+
+   private void removeOwnPackFromOnlinePlayers(UUID packId) {
+      this.getServer()
+         .getGlobalRegionScheduler()
+         .run(this, ignored -> Bukkit.getOnlinePlayers().forEach(player -> player.getScheduler().run(this, task -> player.removeResourcePack(packId), null)));
    }
 
    private void resendToOnlinePlayers() {
@@ -413,6 +405,7 @@ public final class CosmeticSkinPlugin extends JavaPlugin implements Listener, Ta
          if (url != null && !url.isBlank()) {
             boolean force = this.getConfig().getBoolean("resource-pack.force", true);
             String prompt = this.getConfig().getString("resource-pack.prompt", "CosmeticSkin resource pack");
+            this.getLogger().info("[pack] sending " + this.currentPackId + " to " + player.getName() + " from " + url);
             player.addResourcePack(this.currentPackId, url, this.currentPack.sha1(), prompt, force);
          } else {
             this.getLogger().warning("Cannot send resource pack: http.public-url is empty.");
@@ -422,7 +415,7 @@ public final class CosmeticSkinPlugin extends JavaPlugin implements Listener, Ta
 
    public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
       if (args.length == 0) {
-         sender.sendMessage(Component.text("Usage: /" + label + " <give|validate|reload>", NamedTextColor.YELLOW));
+         sender.sendMessage(Component.text("Usage: /" + label + " <give|dye|effects|validate|reload>", NamedTextColor.YELLOW));
          return true;
       }
 
@@ -435,12 +428,17 @@ public final class CosmeticSkinPlugin extends JavaPlugin implements Listener, Ta
          case "reload" -> this.reloadCommand(sender);
          case "give" -> this.giveCommand(sender, label, args);
          case "validate" -> this.validateCommand(sender);
+         case "dye" -> this.dyeCommand(sender, label, args);
+         case "effects" -> this.effectsCommand(sender, label, args);
          default -> {
-            sender.sendMessage(Component.text("Unknown subcommand. Use give, validate or reload.", NamedTextColor.RED));
+            sender.sendMessage(Component.text("Unknown subcommand. Use give, dye, effects, validate or reload.", NamedTextColor.RED));
             yield true;
          }
       };
    }
+
+   /** Errors of the last .bbmodel import: a model that fails keeps its previous output, so they are repeated in the reload message. */
+   private volatile List<String> lastImportErrors = List.of();
 
    private boolean reloadCommand(CommandSender sender) {
       if (!sender.hasPermission("cosmeticskin.reload")) {
@@ -461,6 +459,16 @@ public final class CosmeticSkinPlugin extends JavaPlugin implements Listener, Ta
                         sender,
                         Component.text("Generated and resent the resource pack: " + built.skins() + " skin(s), SHA-1 " + built.sha1Hex(), NamedTextColor.GREEN)
                      );
+                     if (!this.lastImportErrors.isEmpty()) {
+                        this.sendMessage(
+                           sender,
+                           Component.text(
+                              this.lastImportErrors.size() + " .bbmodel file(s) could not be imported, so their previous output (if any) is still in the pack: "
+                                 + String.join(" | ", this.lastImportErrors),
+                              NamedTextColor.RED
+                           )
+                        );
+                     }
                   } catch (Exception var4) {
                      this.sendMessage(sender, Component.text("Reload failed: " + var4.getMessage(), NamedTextColor.RED));
                      this.getLogger().severe("Reload failed: " + var4.getMessage());
@@ -528,6 +536,75 @@ public final class CosmeticSkinPlugin extends JavaPlugin implements Listener, Ta
       }
    }
 
+   /** /cosmeticskin dye <#RRGGBB|reset> [player]: sets or clears the dyed colour of the item in the main hand. Only dyeable variants show it (docs/dyeing.md). */
+   private boolean dyeCommand(CommandSender sender, String label, String[] args) {
+      if (!sender.hasPermission("cosmeticskin.dye")) {
+         sender.sendMessage(Component.text("You do not have permission.", NamedTextColor.RED));
+         return true;
+      } else if (args.length < 2) {
+         sender.sendMessage(Component.text("Usage: /" + label + " dye <#RRGGBB|reset> [player]  (item in the main hand)", NamedTextColor.YELLOW));
+         return true;
+      }
+      org.bukkit.Color color = null;
+      if (!args[1].equalsIgnoreCase("reset")) {
+         String hex = args[1].startsWith("#") ? args[1].substring(1) : args[1];
+         if (!hex.matches("[0-9a-fA-F]{6}")) {
+            sender.sendMessage(Component.text("Use a six digit hex colour such as #FF8800, or 'reset'.", NamedTextColor.RED));
+            return true;
+         }
+         color = org.bukkit.Color.fromRGB(Integer.parseInt(hex, 16));
+      }
+      Player target;
+      if (args.length >= 3) {
+         target = Bukkit.getPlayerExact(args[2]);
+         if (target == null) {
+            sender.sendMessage(Component.text("Player '" + args[2] + "' is not online.", NamedTextColor.RED));
+            return true;
+         }
+      } else if (sender instanceof Player player) {
+         target = player;
+      } else {
+         sender.sendMessage(Component.text("Console must provide a player: /" + label + " dye <#RRGGBB|reset> <player>", NamedTextColor.YELLOW));
+         return true;
+      }
+      org.bukkit.Color finalColor = color;
+      target.getScheduler().run(this, ignored -> {
+         ItemStack held = target.getInventory().getItemInMainHand();
+         if (held.getType().isAir()) {
+            this.sendMessage(sender, Component.text(target.getName() + " holds no item.", NamedTextColor.RED));
+            return;
+         }
+         if (finalColor == null) {
+            held.resetData(io.papermc.paper.datacomponent.DataComponentTypes.DYED_COLOR);
+         } else {
+            held.setData(io.papermc.paper.datacomponent.DataComponentTypes.DYED_COLOR, io.papermc.paper.datacomponent.item.DyedItemColor.dyedItemColor(finalColor));
+         }
+         target.getInventory().setItemInMainHand(held);
+         this.sendMessage(sender, Component.text((finalColor == null ? "Cleared the dye of " : "Dyed ") + target.getName() + "'s item.", NamedTextColor.GREEN));
+      }, () -> this.sendMessage(sender, Component.text("That player is no longer available.", NamedTextColor.RED)));
+      return true;
+   }
+
+   /** /cosmeticskin effects split: moves the functions of effects.glsl into one file per effect under effects/ (docs/effects-folder.md). */
+   private boolean effectsCommand(CommandSender sender, String label, String[] args) {
+      if (!sender.hasPermission("cosmeticskin.reload")) {
+         sender.sendMessage(Component.text("You do not have permission.", NamedTextColor.RED));
+         return true;
+      } else if (args.length < 2 || !args[1].equalsIgnoreCase("split")) {
+         sender.sendMessage(Component.text("Usage: /" + label + " effects split  (moves effects.glsl into one file per effect in the effects folder)", NamedTextColor.YELLOW));
+         return true;
+      }
+      this.getServer().getAsyncScheduler().runNow(this, ignored -> {
+         try {
+            String result = EffectSplitter.split(this.getDataFolder().toPath());
+            this.sendMessage(sender, Component.text(result + " Run /" + label + " reload to apply.", NamedTextColor.GREEN));
+         } catch (Exception exception) {
+            this.sendMessage(sender, Component.text("Could not split: " + exception.getMessage(), NamedTextColor.RED));
+         }
+      });
+      return true;
+   }
+
    private boolean validateCommand(CommandSender sender) {
       if (!sender.hasPermission("cosmeticskin.reload")) {
          sender.sendMessage(Component.text("You do not have permission.", NamedTextColor.RED));
@@ -541,16 +618,17 @@ public final class CosmeticSkinPlugin extends JavaPlugin implements Listener, Ta
                ignored -> {
                   try {
                      Path data = this.getDataFolder().toPath();
-                     ProceduralEffectFile effectFile = ProceduralEffectFile.loadAll(data.resolve("effects.glsl"), data.resolve("effects.generated.glsl"));
+                     ProceduralEffectFile effectFile = ProceduralEffectFile.loadAll(data.resolve("effects.glsl"), data.resolve("effects.generated.glsl"), data.resolve("effects"));
                      CosmeticRegistry checked = CosmeticRegistry.load(data.resolve("assets"), effectFile);
                      VersionProfile profile = VersionProfile.detect(Bukkit.getMinecraftVersion(), this.getConfig().getInt("pack-format-override", 0))
                         .orElseThrow(() -> new IOException("Unsupported Minecraft version " + Bukkit.getMinecraftVersion()));
-                     PackBuildResult result = new PackGenerator(data.resolve("generated/validation")).build(checked.all(), profile);
+                     PackBuildResult result = new PackGenerator(data.resolve("generated/validation")).withImages(effectFile.images()).build(checked.all(), profile);
                      long bytes = Files.size(result.zipFile());
                      this.sendMessage(
                         sender,
                         Component.text(
-                           "Validation passed: " + result.cosmetics() + " cosmetic(s), " + result.skins() + " skin(s), " + bytes + " byte generated pack.",
+                           "Validation passed: " + result.cosmetics() + " cosmetic(s), " + result.skins() + " skin(s), " + bytes + " byte generated pack."
+                              + (checked.warnings().isEmpty() ? "" : " Warnings: " + String.join(" | ", checked.warnings())),
                            NamedTextColor.GREEN
                         )
                      );
@@ -569,7 +647,17 @@ public final class CosmeticSkinPlugin extends JavaPlugin implements Listener, Ta
          return List.of();
       }
       if (args.length == 1) {
-         return this.filter(List.of("give", "validate", "reload"), args[0]);
+         return this.filter(List.of("give", "dye", "effects", "validate", "reload"), args[0]);
+      } else if (args[0].equalsIgnoreCase("effects")) {
+         if (args.length == 2) {
+            return this.filter(List.of("split"), args[1]);
+         }
+      } else if (args[0].equalsIgnoreCase("dye")) {
+         if (args.length == 2) {
+            return this.filter(List.of("reset", "#FF0000", "#00AAFF", "#FFD700", "#8A2BE2"), args[1]);
+         } else if (args.length == 3) {
+            return this.filter(Bukkit.getOnlinePlayers().stream().<String>map(Player::getName).toList(), args[2]);
+         }
       } else if (args[0].equalsIgnoreCase("give")) {
          if (args.length == 2) {
             return this.filter(this.registry.all().stream().map(CosmeticDefinition::id).toList(), args[1]);

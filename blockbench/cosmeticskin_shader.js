@@ -119,7 +119,7 @@
          form: {
             id: { label: 'Cosmetic id', type: 'text', value: s.id || slug(Project.name), description: 'lowercase letters, digits, . _ -' },
             display_name: { label: 'Display name', type: 'text', value: s.display_name || Project.name },
-            slot: { label: 'Slot', type: 'select', value: s.slot || 'HAT', options: { HAT: 'Hat', BACKPACK: 'Backpack / body', BALLOON: 'Balloon', OFFHAND: 'Off-hand' } },
+            slot: { label: 'Slot', type: 'select', value: s.slot || 'HAT', options: { HAT: 'Hat', BACKPACK: 'Backpack / body', BALLOON: 'Balloon', OFFHAND: 'Off-hand', MAINHAND: 'Main hand', CHESTPLATE: 'Chestplate', LEGGINGS: 'Leggings', BOOTS: 'Boots', ACCESSORY: 'Accessory' } },
             permission: { label: 'Permission (optional)', type: 'text', value: s.permission || '' },
             variants: { label: 'Variants to hand out (optional)', type: 'text', value: s.variants || '',
                description: 'Comma-separated skin ids / effect names. Empty = every shader texture and every effect.' },
@@ -191,7 +191,7 @@
          // effect only on the magenta pixels of the _mark texture; everything else stays as drawn
          return 'precision highp float;\nvarying vec2 vUv;\nuniform float time;\nuniform sampler2D baseTex;\nuniform sampler2D markTex;\n' + prelude + source +
             '\nvoid main(){ vec4 base = texture2D(baseTex, vUv); vec4 m = texture2D(markTex, vUv);' +
-            ' float key = (1.0 - smoothstep(0.05, 0.25, distance(m.rgb, vec3(1.0, 0.0, 1.0)))) * step(0.5, m.a);' +
+            ' float key = (1.0 - smoothstep(0.05, 0.25, distance(m.rgb, vec3(1.0, 0.0, 1.0)))) * m.a;' +
             ' if (base.a < 0.1) discard;' +
             ' gl_FragColor = vec4(mix(base.rgb, clamp(' + effectName + '(vUv, time), 0.0, 8.0), key), 1.0); }';
       }

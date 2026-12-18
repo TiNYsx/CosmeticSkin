@@ -23,8 +23,13 @@ public final class CosmeticsCoreAdapter implements ProviderAdapter {
    }
 
    @Override
+   public boolean supports(AddonSlot slot) {
+      return slot.cosmeticsCoreType() != null;
+   }
+
+   @Override
    public String defaultReloadCommand() {
-      return "cosmeticsconfig reload";
+      return "cosmeticsconfig cosmetics reload";
    }
 
    @Override

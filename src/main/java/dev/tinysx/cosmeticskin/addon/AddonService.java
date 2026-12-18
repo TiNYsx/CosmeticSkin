@@ -86,7 +86,11 @@ public final class AddonService {
       }
       BbModelImporter.backpackSelfOffsetY = this.plugin.getConfig().getDouble("addon.backpack-self-offset-y", -51.0);
       BbModelImporter.backpackOffsetY = this.plugin.getConfig().getDouble("addon.backpack-offset-y", -115.0);
-      BbModelImporter.Result result = BbModelImporter.importAll(settings.bbmodelDirectory(), this.data().resolve("assets"), settings.material());
+      Optional<ProviderAdapter> provider = ProviderAdapter.byName(settings.provider());
+      BbModelImporter.Result result = BbModelImporter.importAll(
+         settings.bbmodelDirectory(), this.data().resolve("assets"), settings.material(),
+         slot -> provider.map(adapter -> adapter.supports(slot)).orElse(true), provider.map(ProviderAdapter::label).orElse("")
+      );
       Path generated = this.data().resolve("effects.generated.glsl");
       if (result.effectsSource().isBlank()) {
          Files.deleteIfExists(generated);
@@ -99,10 +103,47 @@ public final class AddonService {
       return result;
    }
 
+   /**
+    * Creates bbmodels/ with one folder per cosmetic type the configured provider can wear (all of them for NONE), plus a README, so artists
+    * see where to drop a model. Runs whether or not the addon is enabled; never deletes or renames anything, so folders of a provider you
+    * switched away from stay.
+    */
+   public void prepareBbmodelFolders() {
+      Settings settings = this.settings();
+      Optional<ProviderAdapter> provider = ProviderAdapter.byName(settings.provider());
+      Path root = settings.bbmodelDirectory();
+      try {
+         Files.createDirectories(root);
+         for (AddonSlot slot : AddonSlot.values()) {
+            if (provider.map(adapter -> adapter.supports(slot)).orElse(true)) {
+               Files.createDirectories(root.resolve(slot.folderName()));
+            }
+         }
+         Path readme = root.resolve("README.txt");
+         if (!Files.exists(readme)) {
+            Files.writeString(readme, String.join("\n",
+               "Drop Blockbench .bbmodel files into the folder of their cosmetic type. The folder decides the type:",
+               "  hats, backpacks, balloons, offhands, mainhands, chestplates, leggings, boots, accessories",
+               "Only the types the provider in config.yml (addon.provider) can wear are created; a type folder it cannot wear is skipped",
+               "and named in the console. A sub-folder inside a type folder is the pack name (hats/<pack>/x.bbmodel).",
+               "Any other folder here is a pack, as before: its models use their own slot setting (default HAT).",
+               "Tint a face in Blockbench to make it dyeable and shader-ready; no extra setup is needed.",
+               "Details: docs/cosmetic-type-folders.md in the project.",
+               ""), StandardCharsets.UTF_8);
+         }
+      } catch (IOException exception) {
+         this.log.warning("[bbmodel] Could not create the bbmodels folders: " + exception.getMessage());
+      }
+   }
+
    /** Step 2 (after the registry loads): allocate custom-model-data, scan for conflicts, build the request for the pack generator. */
    private static boolean isCosmeticsCore(String provider) {
       String name = provider == null ? "" : provider.trim().toUpperCase(java.util.Locale.ROOT);
       return name.equals("CMC") || name.equals("COSMETICSCORE") || name.equals("COSMETICS_CORE");
+   }
+
+   private static boolean isMythicCosmetics(String provider) {
+      return ProviderAdapter.byName(provider).filter(adapter -> adapter instanceof dev.tinysx.cosmeticskin.addon.provider.MythicCosmeticsAdapter).isPresent();
    }
 
    public AddonPackRequest planPack(CosmeticRegistry registry, BbModelImporter.Result imported, boolean shaderAvailable) throws IOException {
@@ -129,11 +170,12 @@ public final class AddonService {
       Optional<PackIntegration.Plan> plan = this.integrationPlan(settings);
       List<Path> roots = plan.map(PackIntegration.Plan::scanRoots).orElse(List.of());
       Set<String> ignore = plan.map(p -> PackIntegration.previouslyExported(this.data(), p.target())).orElse(Set.of());
-      Optional<JsonObject> existing = ConflictScanner.readItemDefinition(roots, settings.material(), ignore);
+      Optional<JsonObject> existing = ConflictScanner.readItemDefinition(roots, settings.material(), ignore)
+         .map(definition -> ItemDefinitionWriter.withoutNamespaces(definition, this.ownNamespaces()));
       Set<Integer> taken = ItemDefinitionWriter.thresholds(existing.orElse(null));
 
       CmdAllocator allocator = new CmdAllocator(this.data().resolve("addon-cmd.properties"), settings.cmdStart());
-      List<AddonEntry> entries = AddonPlanner.plan(toExport, id -> skinIds(registry, id, shaderAvailable), settings.material(), allocator, taken, warnings, id -> isCosmeticsCore(settings.provider()) && registry.cosmetic(id) != null && registry.cosmetic(id).hasSelfModel());
+      List<AddonEntry> entries = AddonPlanner.plan(toExport, id -> skinIds(registry, id, shaderAvailable), settings.material(), allocator, taken, warnings, id -> isCosmeticsCore(settings.provider()) && registry.cosmetic(id) != null && registry.cosmetic(id).hasSelfModel(), id -> registry.cosmetic(id) == null ? null : dev.tinysx.cosmeticskin.DyeSupport.dyeSkinId(registry.cosmetic(id)));
       allocator.save();
       warnings.forEach(message -> this.log.warning("[addon] " + message));
 
@@ -148,7 +190,7 @@ public final class AddonService {
             throw new IOException("Shader conflict with " + plan.get().target().pluginName() + " (integration.shader-conflict is FAIL). See the log above.");
          }
       }
-      return new AddonPackRequest(settings.material(), entries, existing.orElse(null));
+      return new AddonPackRequest(settings.material(), entries, existing.orElse(null), isMythicCosmetics(settings.provider()));
    }
 
    /**
@@ -172,7 +214,7 @@ public final class AddonService {
             this.reloadProviderIfChanged(settings, adapter.get(), request.entries());
          }
       } else if (!settings.provider().equalsIgnoreCase("NONE")) {
-         this.log.warning("[addon] Unknown addon.provider '" + settings.provider() + "'. Use HMC, COSMETICSCORE or NONE.");
+         this.log.warning("[addon] Unknown addon.provider '" + settings.provider() + "'. Use HMC, COSMETICSCORE, MYTHIC or NONE.");
       }
 
       Optional<PackIntegration.Plan> plan = this.integrationPlan(settings);
@@ -186,6 +228,21 @@ public final class AddonService {
          this.dispatch(command, 20L);
       }
       return true;
+   }
+
+   /** Resource namespaces CosmeticSkin generates itself: the default one plus every folder under plugins/CosmeticSkin/assets. */
+   private Set<String> ownNamespaces() {
+      Set<String> result = new HashSet<>();
+      result.add("cosmeticskin");
+      Path assets = this.data().resolve("assets");
+      if (Files.isDirectory(assets)) {
+         try (Stream<Path> list = Files.list(assets)) {
+            list.filter(Files::isDirectory).forEach(p -> result.add(p.getFileName().toString().toLowerCase(java.util.Locale.ROOT)));
+         } catch (IOException ignored) {
+            // the default namespace alone is still correct
+         }
+      }
+      return result;
    }
 
    private Optional<PackIntegration.Plan> integrationPlan(Settings settings) {
@@ -281,7 +338,7 @@ public final class AddonService {
       try {
          MessageDigest digest = MessageDigest.getInstance("SHA-1");
          for (AddonEntry entry : entries) {
-            digest.update((entry.key() + "|" + entry.slot() + "|" + entry.material() + "|" + entry.cmd() + "|" + entry.displayName() + "|" + entry.permission() + "\n")
+            digest.update((entry.key() + "|" + entry.slot() + "|" + entry.material() + "|" + entry.cmd() + "|" + entry.displayName() + "|" + entry.permission() + "|" + entry.dyeable() + "\n")
                .getBytes(StandardCharsets.UTF_8));
          }
          return HexFormat.of().formatHex(digest.digest());
@@ -327,7 +384,7 @@ public final class AddonService {
       if (!Files.isDirectory(directory)) {
          return "";
       }
-      try (Stream<Path> walk = Files.walk(directory, 2)) {
+      try (Stream<Path> walk = Files.walk(directory, 3)) {
          return walk.filter(Files::isRegularFile)
             .filter(path -> { String n = path.getFileName().toString().toLowerCase(Locale.ROOT); return n.endsWith(".bbmodel") || n.equals("pack.yml"); })
             .sorted()

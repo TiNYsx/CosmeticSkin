@@ -32,6 +32,8 @@ public final class CosmeticRegistry {
    private static final Pattern ID = Pattern.compile("[a-z0-9._-]+");
    private final Map<String, CosmeticDefinition> cosmetics;
    private final List<ProceduralEffect> proceduralEffects;
+   private Map<String, Integer> slots = Map.of();
+   private List<String> warnings = List.of();
 
    private CosmeticRegistry(Map<String, CosmeticDefinition> cosmetics, List<ProceduralEffect> proceduralEffects) {
       this.cosmetics = Map.copyOf(cosmetics);
@@ -47,6 +49,7 @@ public final class CosmeticRegistry {
          throw new IOException("Missing assets directory: " + assetsDirectory);
       } else {
          Map<String, CosmeticDefinition> loaded = new LinkedHashMap<>();
+         List<String> warnings = new ArrayList<>();
 
          try (Stream<Path> directories = Files.list(assetsDirectory)) {
             for (Path namespaceRoot : directories.filter(x$0 -> Files.isDirectory(x$0))
@@ -55,7 +58,7 @@ public final class CosmeticRegistry {
                Path itemsFile = namespaceRoot.resolve("items.yml");
                if (Files.isRegularFile(itemsFile)) {
                   String namespace = normalizeId(namespaceRoot.getFileName().toString(), "pack directory name");
-                  loadPack(itemsFile, namespace, namespaceRoot, effectFile.effects(), loaded);
+                  loadPack(itemsFile, namespace, namespaceRoot, effectFile.effects(), loaded, warnings);
                }
             }
          }
@@ -63,29 +66,30 @@ public final class CosmeticRegistry {
          if (loaded.isEmpty()) {
             throw new IOException("No assets/<pack>/items.yml files with cosmetics were found.");
          } else {
-            int textureSkinCount = loaded.values().stream().flatMap(cosmeticx -> cosmeticx.skins().stream()).mapToInt(skin -> skin.procedural() ? 0 : 1).sum();
-            int selectorCount = textureSkinCount + (int)effectFile.effects().stream().filter(effect -> !effect.filter()).count();
-            if (selectorCount > 255) {
+            // Same pools as SelectorSlots/PackGenerator: a texture number per plain skin PNG (a filtered skin reuses the PNG of its plain skin,
+            // an effect needs none), and a separate effect number per effect, shared by every cosmetic. Effects x cosmetics is not a count.
+            int textureSkinCount = (int)loaded.values().stream().flatMap(cosmeticx -> cosmeticx.skins().stream()).filter(skin -> !skin.procedural() && !skin.filtered()).count();
+            int effectCount = effectFile.effects().size();
+            if (textureSkinCount > SelectorSlots.MAX_TEXTURES || effectCount > SelectorSlots.MAX_EFFECTS) {
                throw new IOException(
-                  "The shader selector supports at most 255 selectors; found "
-                     + textureSkinCount
-                     + " texture skins plus "
-                     + effectFile.effects().stream().filter(effect -> !effect.filter()).count()
-                     + " shared procedural skins."
+                  "The item shader supports at most " + SelectorSlots.MAX_TEXTURES + " textures and " + SelectorSlots.MAX_EFFECTS + " effects; found "
+                     + textureSkinCount + " textures (one per skin PNG) and " + effectCount + " effects (shared by all cosmetics). See docs/limits.md."
                );
             } else {
                for (CosmeticDefinition cosmetic : loaded.values()) {
                   validateModel(assetsDirectory, cosmetic);
                }
 
-               return new CosmeticRegistry(loaded, effectFile.effects().stream().filter(effect -> !effect.filter()).toList());
+               CosmeticRegistry registry = new CosmeticRegistry(loaded, effectFile.effects().stream().filter(effect -> !effect.filter()).toList());
+               registry.warnings = List.copyOf(warnings);
+               return registry;
             }
          }
       }
    }
 
    private static void loadPack(
-      Path itemsFile, String namespace, Path namespaceRoot, List<ProceduralEffect> proceduralEffects, Map<String, CosmeticDefinition> loaded
+      Path itemsFile, String namespace, Path namespaceRoot, List<ProceduralEffect> proceduralEffects, Map<String, CosmeticDefinition> loaded, List<String> warnings
    ) throws IOException {
       YamlConfiguration yaml = YamlConfiguration.loadConfiguration(itemsFile.toFile());
       ConfigurationSection root = yaml.getConfigurationSection("items");
@@ -127,7 +131,11 @@ public final class CosmeticRegistry {
                }
 
                Path skinDirectory = namespaceRoot.resolve("sources").resolve(id);
-               List<SkinDefinition> skins = withProceduralSkins(loadSkins(skinDirectory), proceduralEffects, id);
+               List<SkinDefinition> skins = withProceduralSkins(
+                  withAutoMark(loadSkins(skinDirectory), model, namespaceRoot.getParent().getParent().resolve("generated").resolve("auto-marks").resolve(namespace + "_" + id + "_mark.png"), warnings, id),
+                  proceduralEffects,
+                  id
+               );
                if (skins.isEmpty()) {
                   throw new IOException("No PNG skins or procedural effects are available for cosmetic '" + id + "'.");
                }
@@ -272,6 +280,31 @@ public final class CosmeticRegistry {
 
          return List.copyOf(result);
       }
+   }
+
+   /**
+    * A model with tinted faces and no hand drawn mark gets one generated from the tint (docs/auto-mark.md). The generated PNG lives under
+    * generated/auto-marks, never next to the sources, and is deleted again as soon as the model no longer needs it.
+    */
+   private static List<SkinDefinition> withAutoMark(List<SkinDefinition> textureSkins, Path model, Path target, List<String> warnings, String cosmeticId) throws IOException {
+      SkinDefinition base = textureSkins.stream().filter(skin -> skin.id().equals("default")).findFirst().orElse(textureSkins.isEmpty() ? null : textureSkins.getFirst());
+      Path mark = null;
+      if (base != null && base.markFile() == null && Files.readString(model).contains("\"" + DyeSupport.FLAG + "\"")) {
+         mark = AutoMark.generate(model, base.textureFile(), base.animated(), target, warnings, cosmeticId);
+      }
+      if (mark == null) {
+         Files.deleteIfExists(target);
+         return textureSkins;
+      }
+      List<SkinDefinition> result = new ArrayList<>();
+      for (SkinDefinition skin : textureSkins) {
+         result.add(skin == base ? new SkinDefinition(skin.id(), skin.textureFile(), skin.animationMetadataFile(), null, mark) : skin);
+      }
+      return List.copyOf(result);
+   }
+
+   public List<String> warnings() {
+      return this.warnings;
    }
 
    private static List<SkinDefinition> withProceduralSkins(List<SkinDefinition> textureSkins, List<ProceduralEffect> proceduralEffects, String cosmeticId) throws IOException {
@@ -430,28 +463,64 @@ public final class CosmeticRegistry {
       return this.cosmetics.values().stream().sorted(Comparator.comparing(CosmeticDefinition::id)).toList();
    }
 
-   public int skinIndex(CosmeticDefinition cosmetic, SkinDefinition skin) {
-      int index = 0;
-
+   /** Keys that need a shader number: texture cells (one per distinct texture) first, then effects (procedural and filter). */
+   public List<String> selectorKeys() {
+      java.util.Set<String> keys = new java.util.LinkedHashSet<>();
       for (CosmeticDefinition candidate : this.all()) {
-         for (SkinDefinition candidateSkin : candidate.skins()) {
-            if (!candidateSkin.procedural()) {
-               if (candidate.equals(cosmetic) && candidateSkin.equals(skin)) {
-                  return index;
-               }
-
-               index++;
+         for (SkinDefinition skin : candidate.skins()) {
+            if (!skin.procedural() && !skin.filtered()) {
+               keys.add(textureKey(candidate.id(), skin.id()));
             }
          }
       }
-
-      if (skin.procedural()) {
-         int effectIndex = this.proceduralEffects.indexOf(skin.effect());
-         if (effectIndex >= 0) {
-            return index + effectIndex;
+      for (CosmeticDefinition candidate : this.all()) {
+         for (SkinDefinition skin : candidate.skins()) {
+            if (skin.effect() != null) {
+               keys.add(effectKey(skin.effect()));
+            }
          }
       }
+      return new ArrayList<>(keys);
+   }
 
-      throw new IllegalArgumentException("Skin is not registered: " + cosmetic.id() + "/" + skin.id());
+   public static String textureKey(String cosmeticId, String skinId) {
+      return SelectorSlots.TEXTURE_PREFIX + cosmeticId + "/" + skinId;
+   }
+
+   /** Texture cell a skin reads: its own, or for a filtered skin the plain skin that owns the same PNG. */
+   public static String textureKeyOf(CosmeticDefinition cosmetic, SkinDefinition skin) {
+      if (!skin.filtered()) {
+         return textureKey(cosmetic.id(), skin.id());
+      }
+      for (SkinDefinition candidate : cosmetic.skins()) {
+         if (!candidate.filtered() && !candidate.procedural() && candidate.textureFile().equals(skin.textureFile())) {
+            return textureKey(cosmetic.id(), candidate.id());
+         }
+      }
+      throw new IllegalStateException("Filtered skin " + cosmetic.id() + "/" + skin.id() + " has no plain skin with the same texture.");
+   }
+
+   public static String effectKey(ProceduralEffect effect) {
+      return (effect.filter() ? (effect.keyed() ? "fk:" : "fl:") : "fx:") + effect.id();
+   }
+
+   /** Makes {@link #tint} use the persisted numbers instead of counting positions. */
+   public void useSlots(Map<String, Integer> slots) {
+      this.slots = Map.copyOf(slots);
+   }
+
+   public Map<String, Integer> slots() {
+      return this.slots;
+   }
+
+   /** @return {texture number, effect number}; effect number 0 means no effect. Procedural skins use texture number 0 (they read no texture). */
+   public int[] tint(CosmeticDefinition cosmetic, SkinDefinition skin) {
+      Map<String, Integer> numbers = this.slots.isEmpty() ? SelectorSlots.sequential(this.selectorKeys()) : this.slots;
+      int texture = skin.procedural() ? 0 : numbers.getOrDefault(textureKeyOf(cosmetic, skin), -1);
+      int effect = skin.effect() == null ? 0 : numbers.getOrDefault(effectKey(skin.effect()), -1);
+      if (texture < 0 || effect < 0) {
+         throw new IllegalArgumentException("Skin is not registered: " + cosmetic.id() + "/" + skin.id());
+      }
+      return new int[]{texture, effect};
    }
 }

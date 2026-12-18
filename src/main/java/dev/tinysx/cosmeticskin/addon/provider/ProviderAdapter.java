@@ -1,6 +1,7 @@
 package dev.tinysx.cosmeticskin.addon.provider;
 
 import dev.tinysx.cosmeticskin.addon.AddonEntry;
+import dev.tinysx.cosmeticskin.addon.AddonSlot;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -19,6 +20,14 @@ public interface ProviderAdapter {
    /** Console command that makes the provider re-read its config. Verify against the provider's version. */
    String defaultReloadCommand();
 
+   /** Human-readable provider name for log messages. */
+   default String label() {
+      return pluginName();
+   }
+
+   /** Whether this provider can wear the slot; folders and models for any other slot are not exported to it. */
+   boolean supports(AddonSlot slot);
+
    /** Writes the provider config files and returns human-readable warnings (skipped entries etc.). */
    List<String> write(Path pluginsDirectory, List<AddonEntry> entries) throws IOException;
 
@@ -31,6 +40,7 @@ public interface ProviderAdapter {
       return switch (name == null ? "" : name.trim().toUpperCase(Locale.ROOT)) {
          case "HMC", "HMCCOSMETICS" -> Optional.of(new HmcCosmeticsAdapter(hmcMenu));
          case "CMC", "COSMETICSCORE", "COSMETICS_CORE" -> Optional.of(new CosmeticsCoreAdapter());
+         case "MYTHIC", "MYTHICCOSMETICS", "MYTHIC_COSMETICS", "MCC" -> Optional.of(new MythicCosmeticsAdapter());
          default -> Optional.empty();
       };
    }

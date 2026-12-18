@@ -26,6 +26,8 @@ witch_hat:               # the .bbmodel file name without .bbmodel
 | `variants` | skins and effects players can pick | all |
 | `skins` | textures that become shader skins | none |
 
+A type folder (`hats/`, `backpacks/`, see cosmetic-type-folders.md) decides the slot and wins over `slot:` here.
+
 Order of priority for every value: the model's entry, then `defaults`, then the `"cosmeticskin"` block inside the `.bbmodel`
 (written by the optional Blockbench add-on), then the built-in default.
 

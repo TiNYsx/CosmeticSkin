@@ -21,7 +21,8 @@ public final class AddonPlanner {
       CmdAllocator allocator,
       Set<Integer> taken,
       List<String> warnings,
-      java.util.function.Predicate<String> hasSelfModel
+      java.util.function.Predicate<String> hasSelfModel,
+      java.util.function.Function<String, String> dyeSkinOf
    ) {
       List<AddonEntry> entries = new ArrayList<>();
       for (BbModelImporter.ImportedCosmetic cosmetic : cosmetics) {
@@ -37,10 +38,22 @@ public final class AddonPlanner {
             int cmd = allocator.allocate(cosmetic.id() + "/" + variant, taken);
             String name = first ? cosmetic.displayName() : cosmetic.displayName() + " (" + variant.replace('_', ' ') + ")";
             int selfCmd = cosmetic.slot() == AddonSlot.BACKPACK && hasSelfModel.test(cosmetic.id()) ? allocator.allocate(cosmetic.id() + "/" + variant + "/self", taken) : AddonEntry.NO_SELF;
-            entries.add(new AddonEntry(key, cosmetic.id(), variant, name, cosmetic.slot(), material, cmd, cosmetic.permission(), selfCmd));
+            entries.add(new AddonEntry(key, cosmetic.id(), variant, name, cosmetic.slot(), material, cmd, permissionOf(cosmetic, variant, dyeSkinOf), selfCmd, variant.equals(dyeSkinOf.apply(cosmetic.id()))));
             first = false;
          }
       }
       return entries;
+   }
+
+   /**
+    * An explicit "permission" on the cosmetic is shared by all its variants, as before. Without one every variant gets its own node:
+    * {@code <cosmetic>.<skin>}, and the dyeable skin gets {@code <cosmetic>.dye} (one node for every colour).
+    */
+   static String permissionOf(BbModelImporter.ImportedCosmetic cosmetic, String variant, java.util.function.Function<String, String> dyeSkinOf) {
+      if (!cosmetic.permission().isEmpty()) {
+         return cosmetic.permission();
+      }
+      String dyeSkin = dyeSkinOf.apply(cosmetic.id());
+      return cosmetic.id() + "." + (variant.equals(dyeSkin) ? "dye" : variant);
    }
 }

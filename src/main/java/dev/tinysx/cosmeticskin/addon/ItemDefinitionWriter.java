@@ -25,16 +25,51 @@ public final class ItemDefinitionWriter {
    /** Entry without a shader tint (versions that have no item shader). */
    public static final int NO_TINT = -1;
 
+   /** Entry whose tint is the item's dyed colour (default white) instead of shader numbers. */
+   public static final int DYE_TINT = -2;
+
+   private static JsonObject tintOf(int value) {
+      JsonObject tint = new JsonObject();
+      if (value == DYE_TINT) {
+         tint.addProperty("type", "minecraft:dye");
+         tint.addProperty("default", 16777215);
+      } else {
+         tint.addProperty("type", "minecraft:constant");
+         tint.addProperty("value", value);
+      }
+      return tint;
+   }
+
    /** @param selectorColor RGB int the shader reads from the vertex colour ({@code (selector+1, 1, 254)}), or {@link #NO_TINT}. */
    public record Entry(int cmd, String model, int selectorColor) {
    }
 
-   /** Packs a shader selector index (0-254) into the tint colour the vertex shader expects. */
+   /** Texture number only (no effect). */
    public static int selectorColor(int selector) {
-      if (selector < 0 || selector > 254) {
-         throw new IllegalArgumentException("selector out of range: " + selector);
+      return selectorColor(selector, 0);
+   }
+
+   /** Packs a texture number (0-254) and an effect number (0-254, 0 = none) into the tint colour {@code (texture+1, effect+1, 254)} the shaders read. */
+   public static int selectorColor(int texture, int effect) {
+      if (texture < 0 || texture > 254 || effect < 0 || effect > 253) {
+         throw new IllegalArgumentException("shader numbers out of range: texture " + texture + ", effect " + effect);
       }
-      return ((selector + 1) << 16) | (1 << 8) | 254;
+      return ((texture + 1) << 16) | ((effect + 1) << 8) | 254;
+   }
+
+   /** Standalone definition ({@code assets/<ns>/items/<id>.json}) for one model, with the shader selector tint when present. */
+   public static String buildSingle(String model, int selectorColor) {
+      JsonObject node = new JsonObject();
+      node.addProperty("type", "minecraft:model");
+      node.addProperty("model", model);
+      if (selectorColor != NO_TINT) {
+         JsonArray tints = new JsonArray();
+         tints.add(tintOf(selectorColor));
+         node.add("tints", tints);
+      }
+      JsonObject root = new JsonObject();
+      root.add("model", node);
+      return GSON.toJson(root) + "\n";
    }
 
    public static String build(String material, List<Entry> entries, JsonObject existing) {
@@ -73,11 +108,8 @@ public final class ItemDefinitionWriter {
          model.addProperty("type", "minecraft:model");
          model.addProperty("model", entry.model());
          if (entry.selectorColor() != NO_TINT) {
-            JsonObject tint = new JsonObject();
-            tint.addProperty("type", "minecraft:constant");
-            tint.addProperty("value", entry.selectorColor());
             JsonArray tints = new JsonArray();
-            tints.add(tint);
+            tints.add(tintOf(entry.selectorColor()));
             model.add("tints", tints);
          }
          JsonObject item = new JsonObject();
@@ -144,6 +176,53 @@ public final class ItemDefinitionWriter {
       overrides.forEach(array::add);
       root.add("overrides", array);
       return GSON.toJson(root) + "\n";
+   }
+
+   /**
+    * Drops range_dispatch entries that point into one of our own resource namespaces. For Nexo the scanned pack.zip is Nexo's merged
+    * output, which already holds the definition we exported last time (with models that no longer exist after Nexo re-obfuscates),
+    * so without this every rebuild re-imports stale entries and takes their numbers.
+    */
+   public static JsonObject withoutNamespaces(JsonObject existing, Set<String> namespaces) {
+      if (existing == null || namespaces.isEmpty() || !existing.has("model") || !existing.get("model").isJsonObject()) {
+         return existing;
+      }
+      JsonObject root = existing.deepCopy();
+      JsonObject model = root.getAsJsonObject("model");
+      if (!isCustomModelDataDispatch(model) || !model.has("entries") || !model.get("entries").isJsonArray()) {
+         return root;
+      }
+      JsonArray kept = new JsonArray();
+      for (JsonElement element : model.getAsJsonArray("entries")) {
+         if (!referencesNamespace(element, namespaces)) {
+            kept.add(element);
+         }
+      }
+      model.add("entries", kept);
+      return root;
+   }
+
+   private static boolean referencesNamespace(JsonElement element, Set<String> namespaces) {
+      if (element.isJsonObject()) {
+         for (var member : element.getAsJsonObject().entrySet()) {
+            if (member.getKey().equals("model") && member.getValue().isJsonPrimitive()) {
+               String id = member.getValue().getAsString();
+               int colon = id.indexOf(':');
+               if (colon > 0 && namespaces.contains(id.substring(0, colon).toLowerCase(Locale.ROOT))) {
+                  return true;
+               }
+            } else if (referencesNamespace(member.getValue(), namespaces)) {
+               return true;
+            }
+         }
+      } else if (element.isJsonArray()) {
+         for (JsonElement child : element.getAsJsonArray()) {
+            if (referencesNamespace(child, namespaces)) {
+               return true;
+            }
+         }
+      }
+      return false;
    }
 
    /** Custom-model-data thresholds an existing definition already uses. */

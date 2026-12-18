@@ -1,4 +1,4 @@
-config-version: 3
+config-version: 4
 
 # The built-in web server serves the generated zip to Minecraft clients.
 # Change public-url to an address every player can reach. 127.0.0.1 only works
@@ -6,8 +6,8 @@ config-version: 3
 http:
   enabled: true
   bind-address: 0.0.0.0
-  port: 8163
-  public-url: "http://127.0.0.1:8163/CosmeticSkin.zip"
+  port: 28163
+  public-url: "http://127.0.0.1:28163/CosmeticSkin.zip"
 
 resource-pack:
   force: true
@@ -25,10 +25,14 @@ pack-format-override: 0
 # ---------------------------------------------------------------------------
 addon:
   enabled: false
-  # Which cosmetics plugin hands the items to players: HMC, COSMETICSCORE, or NONE
+  # Which cosmetics plugin hands the items to players: HMC, COSMETICSCORE, MYTHIC (MythicCosmetics), or NONE
   # (NONE = only generate the pack; use the printed material + custom-model-data yourself).
   provider: NONE
   bbmodel-folder: bbmodels
+  # Sort models into cosmetic-type folders: bbmodels/hats, backpacks, balloons, offhands, mainhands, chestplates,
+  # leggings, boots, accessories. The folder sets the type (it beats the model's own "slot"), and a sub-folder inside
+  # is the pack name (bbmodels/hats/<pack>/x.bbmodel). A type folder the provider above cannot wear is not counted and
+  # is named in the console. Any other folder is a pack, as before. See docs/cosmetic-type-folders.md.
   # Also hand every cosmetic defined in plugins/CosmeticSkin/assets/<namespace>/items.yml
   # (the default/demo packs) to the provider, not only .bbmodel imports.
   export-existing-cosmetics: true
@@ -67,3 +71,14 @@ integration:
   # Console command that makes that plugin rebuild/send its pack. Empty = default
   # (Nexo: "nexo reload pack", Oraxen: "oraxen reload pack", ItemsAdder: "iazip"); "none" disables.
   reload-command: ""
+
+# ---------------------------------------------------------------------------
+# COMPATIBILITY
+# ---------------------------------------------------------------------------
+compat:
+  # CosmeticsCore + NativePackets (0.1.15) can hand a movement packet to the server a few ms late, which makes
+  # Minecraft kick the player with "Invalid move player packet received". This keeps incoming packets in the order
+  # the client sent them. AUTO = only when NativePackets is installed, ON = always, OFF = never.
+  native-packets-order-guard: AUTO
+  # How long a held packet may wait before the guard gives up on the packet in front of it.
+  order-guard-timeout-ms: 100

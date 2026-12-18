@@ -29,13 +29,17 @@ public final class CosmeticItemFactory {
       CustomModelDataComponent customModelData = meta.getCustomModelDataComponent();
       customModelData.setFloats(List.of((float)cosmetic.customModelData()));
       customModelData.setStrings(List.of("cosmeticskin:" + cosmetic.id(), skin.id()));
-      int skinIndex = registry.skinIndex(cosmetic, skin);
-      if (skinIndex >= 255) {
-         throw new IllegalStateException("26.2 shader atlas supports at most 255 skins.");
+      boolean dyeable = skin.id().equals(DyeSupport.dyeSkinId(cosmetic)) && !skin.procedural() && !skin.filtered();
+      int[] tint = dyeable ? new int[]{0, 0} : registry.tint(cosmetic, skin);
+      if (tint[0] >= 255 || tint[1] >= 254) {
+         throw new IllegalStateException("The item shader supports at most 255 textures and 253 effects.");
       } else {
-         customModelData.setColors(List.of(Color.fromRGB(skinIndex + 1, 1, 254)));
+         if (!dyeable) {
+            customModelData.setColors(List.of(Color.fromRGB(tint[0] + 1, tint[1] + 1, 254)));
+         }
          meta.setCustomModelDataComponent(customModelData);
-         meta.setItemModel(new NamespacedKey("cosmeticskin", "generated/" + cosmetic.id()));
+         // The dyeable variant reads the item's dyed colour instead of shader numbers (see DyeSupport).
+         meta.setItemModel(new NamespacedKey("cosmeticskin", "generated/" + cosmetic.id() + (dyeable ? "_dye" : "")));
          if (cosmetic.equipmentSlot() != null) {
             EquippableComponent equippable = meta.getEquippable();
             equippable.setSlot(cosmetic.equipmentSlot());

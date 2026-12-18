@@ -34,6 +34,11 @@ public final class HmcCosmeticsAdapter implements ProviderAdapter {
    }
 
    @Override
+   public boolean supports(AddonSlot slot) {
+      return slot.hmcSlot() != null;
+   }
+
+   @Override
    public String defaultReloadCommand() {
       return "cosmetic reload";
    }
@@ -42,18 +47,25 @@ public final class HmcCosmeticsAdapter implements ProviderAdapter {
    public List<String> write(Path pluginsDirectory, List<AddonEntry> entries) throws IOException {
       Path file = pluginsDirectory.resolve("HMCCosmetics").resolve("cosmetics").resolve(FILE);
       StringBuilder yaml = new StringBuilder(GENERATED_MARKER).append(" - edit the .bbmodel files, not this file.\n");
+      List<String> warnings = new ArrayList<>();
       for (AddonEntry entry : entries) {
+         if (entry.slot().hmcSlot() == null) {
+            warnings.add("HMCCosmetics has no " + entry.slot() + " slot; '" + entry.key() + "' was skipped.");
+            continue;
+         }
          String permission = entry.permission().isEmpty() ? "hmccosmetics." + entry.key() : entry.permission();
          yaml.append(entry.key()).append(":\n");
          yaml.append("  slot: ").append(entry.slot().hmcSlot()).append('\n');
          yaml.append("  permission: ").append(BbModelImporter.quote(permission)).append('\n');
+         if (entry.dyeable()) {
+            yaml.append("  dyeable: true\n"); // HMCC then sets dyed_color, which the dye skin's item definition reads
+         }
          appendItem(yaml, "item", entry);
          if (entry.slot() == AddonSlot.BACKPACK) {
             appendItem(yaml, "firstperson-item", entry);
          }
       }
       ProviderAdapter.writeGenerated(file, yaml.toString());
-      List<String> warnings = new ArrayList<>();
       writeMenus(pluginsDirectory.resolve("HMCCosmetics").resolve("menus"), entries, this.writeMenu, warnings);
       return warnings;
    }

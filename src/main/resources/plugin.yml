@@ -3,9 +3,9 @@ version: '${version}'
 main: dev.tinysx.cosmeticskin.CosmeticSkinPlugin
 api-version: '1.21'
 folia-supported: true
-description: 'Add-on for HMCCosmetics and CosmeticsCore. Turns bbmodel files into models, shader skins and a resource pack.'
+description: 'Add-on for HMCCosmetics, CosmeticsCore and MythicCosmetics. Turns bbmodel files into models, shader skins and a resource pack.'
 author: tinysx
-softdepend: [HMCCosmetics, CosmeticsCore, Nexo, Oraxen, ItemsAdder]
+softdepend: [HMCCosmetics, CosmeticsCore, MythicCosmetics, Nexo, Oraxen, ItemsAdder]
 commands:
   cosmeticskin:
     description: Reload, validate or give CosmeticSkin cosmetics.
@@ -17,4 +17,7 @@ permissions:
     default: op
   cosmeticskin.give:
     description: Give a configured cosmetic skin.
+    default: op
+  cosmeticskin.dye:
+    description: Set or clear the dye colour of the item in the main hand.
     default: op

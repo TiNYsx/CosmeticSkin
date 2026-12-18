@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import javax.imageio.ImageIO;
@@ -83,6 +84,19 @@ public final class BbModelImporter {
     * Files that fail are reported in {@link Result#errors()} and skipped; good files are still imported.
     */
    public static Result importAll(Path bbmodelDir, Path assetsDir, String material) throws IOException {
+      return importAll(bbmodelDir, assetsDir, material, slot -> true, "");
+   }
+
+   /**
+    * Same, with cosmetic-type folders. A first-level folder named after a cosmetic type ({@code hats/}, {@code backpacks/}, ...)
+    * sets the slot of every model inside it, overriding the model's own {@code slot} setting, and an optional second level
+    * ({@code hats/<pack>/x.bbmodel}) is the pack name. Such a folder the provider cannot wear is skipped and named in the warnings.
+    * Any other first-level folder is a pack, as before, and its models use their own {@code slot} setting.
+    *
+    * @param supported     whether the provider can wear a slot
+    * @param providerLabel provider name used in the warnings
+    */
+   public static Result importAll(Path bbmodelDir, Path assetsDir, String material, Predicate<AddonSlot> supported, String providerLabel) throws IOException {
       List<String> warnings = new ArrayList<>();
       List<String> errors = new ArrayList<>();
       List<ImportedCosmetic> imported = new ArrayList<>();
@@ -93,7 +107,7 @@ public final class BbModelImporter {
 
       Files.createDirectories(bbmodelDir);
       List<Path> files;
-      try (Stream<Path> walk = Files.walk(bbmodelDir, 2)) {
+      try (Stream<Path> walk = Files.walk(bbmodelDir, 3)) {
          files = walk.filter(Files::isRegularFile)
             .filter(path -> path.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".bbmodel"))
             .sorted(Comparator.comparing(Path::toString))
@@ -101,17 +115,35 @@ public final class BbModelImporter {
       }
 
       Map<Path, PackConfig> packConfigs = new LinkedHashMap<>();
+      Map<String, Integer> skippedFolders = new LinkedHashMap<>();
+      Map<String, AddonSlot> skippedSlots = new LinkedHashMap<>();
       for (Path file : files) {
-         String pack = packName(bbmodelDir, file, warnings);
-         PackConfig packConfig = packConfigs.computeIfAbsent(file.getParent(), dir -> PackConfig.load(dir.resolve(PackConfig.FILE_NAME), warnings));
+         Path relative = bbmodelDir.relativize(file);
+         AddonSlot folderSlot = relative.getNameCount() >= 2 ? AddonSlot.tryParse(relative.getName(0).toString()) : null;
+         if (folderSlot == null && relative.getNameCount() > 2) {
+            continue; // a pack folder is one level deep; only a type folder may hold pack sub-folders
+         }
+         if (folderSlot != null && !supported.test(folderSlot)) {
+            String folder = relative.getName(0).toString();
+            skippedFolders.merge(folder, 1, Integer::sum);
+            skippedSlots.put(folder, folderSlot);
+            continue;
+         }
+         String pack = packName(bbmodelDir, file, folderSlot != null, warnings);
          PackStage stage = stages.computeIfAbsent(pack, key -> new PackStage());
+         PackConfig packConfig = packConfigs.computeIfAbsent(file.getParent(), dir -> PackConfig.load(dir.resolve(PackConfig.FILE_NAME), warnings));
          try {
-            imported.add(convert(file, pack, packConfig, stage, effects, warnings, usedIds, material, 9_000_000 + placeholder++));
+            imported.add(convert(file, pack, packConfig, folderSlot, stage, effects, warnings, usedIds, material, 9_000_000 + placeholder++));
             stage.cosmetics++;
          } catch (IOException | RuntimeException exception) {
             stage.hadError = true;
             errors.add(file.getFileName() + ": " + exception.getMessage());
          }
+      }
+
+      for (Map.Entry<String, Integer> skipped : skippedFolders.entrySet()) {
+         warnings.add("Folder '" + skipped.getKey() + "' is not counted: " + (providerLabel.isEmpty() ? "the provider" : providerLabel) + " has no "
+            + skippedSlots.get(skipped.getKey()) + " cosmetic type. " + skipped.getValue() + " model(s) in it were skipped.");
       }
 
       for (Map.Entry<Path, PackConfig> entry : packConfigs.entrySet()) {
@@ -158,7 +190,7 @@ public final class BbModelImporter {
    }
 
    private static ImportedCosmetic convert(
-      Path file, String pack, PackConfig packConfig, PackStage stage, StringBuilder effectsOut, List<String> warnings, Set<String> usedIds, String material, int placeholderCmd
+      Path file, String pack, PackConfig packConfig, AddonSlot folderSlot, PackStage stage, StringBuilder effectsOut, List<String> warnings, Set<String> usedIds, String material, int placeholderCmd
    ) throws IOException {
       JsonObject root;
       try {
@@ -186,7 +218,8 @@ public final class BbModelImporter {
          throw new IOException("duplicate cosmetic id '" + id + "'");
       }
       String displayName = cfg.displayName() != null ? cfg.displayName() : str(settings, "display_name", str(root, "name", id));
-      AddonSlot slot = AddonSlot.parse(cfg.slot() != null ? cfg.slot() : str(settings, "slot", "HAT"));
+      // The type folder wins over pack.yml and the model's own setting: the Blockbench plugin writes slot HAT into every model by default.
+      AddonSlot slot = folderSlot != null ? folderSlot : AddonSlot.parse(cfg.slot() != null ? cfg.slot() : str(settings, "slot", "HAT"));
       String permission = (cfg.permission() != null ? cfg.permission() : str(settings, "permission", "")).trim().toLowerCase(Locale.ROOT);
       if (!permission.isEmpty() && !ID.matcher(permission).matches()) {
          warnings.add(label + ": permission '" + permission + "' contains invalid characters and was ignored.");
@@ -256,6 +289,20 @@ public final class BbModelImporter {
       byte[] sheetMarkPng = null;
       if (markMode) {
          List<Tex> marked = textures.stream().filter(t -> markOf.containsKey(t.index())).toList();
+         if (marked.stream().anyMatch(t -> isFrameStrip(t.image()))) {
+            // Sprite sheet: frames stacked vertically (height = width x frames). The model's UVs cover ONE frame, so the sheet stays a
+            // strip (the shader steps through it) and the face UVs are measured against the first frame, not the whole strip.
+            if (marked.size() != 1) {
+               throw new IOException(label + ": a sprite-sheet texture with a _mark partner must be the only marked texture in the model");
+            }
+            Tex strip = marked.get(0);
+            validateSkinDimensions(strip);
+            double frameWidth = strip.image().getWidth();
+            sheetPlacement.put(strip.index(), new double[] {0, 0, frameWidth, frameWidth, frameWidth});
+            sheetMarkPng = markOf.get(strip.index()).png();
+            sheet = new Tex(-1, "default", "default", strip.png(), strip.image(), frameWidth, frameWidth, strip.frameTime());
+            anySkinTexture = true;
+         } else {
          int cw = marked.stream().mapToInt(t -> t.image().getWidth()).max().orElse(16);
          int ch = marked.stream().mapToInt(t -> t.image().getHeight()).max().orElse(16);
          int cols = (int)Math.ceil(Math.sqrt(marked.size()));
@@ -270,8 +317,9 @@ public final class BbModelImporter {
             Tex t = marked.get(n);
             int ox = n % cols * cw;
             int oy = n / cols * ch;
-            sheetImage.getGraphics().drawImage(t.image(), ox, oy, null);
-            sheetMark.getGraphics().drawImage(markOf.get(t.index()).image(), ox, oy, null);
+            sheetImage.setRGB(ox, oy, t.image().getWidth(), t.image().getHeight(), t.image().getRGB(0, 0, t.image().getWidth(), t.image().getHeight(), null, 0, t.image().getWidth()), 0, t.image().getWidth());
+            BufferedImage markImage = markOf.get(t.index()).image();
+            sheetMark.setRGB(ox, oy, markImage.getWidth(), markImage.getHeight(), markImage.getRGB(0, 0, markImage.getWidth(), markImage.getHeight(), null, 0, markImage.getWidth()), 0, markImage.getWidth());
             sheetPlacement.put(t.index(), new double[] {ox, oy, t.image().getWidth(), t.image().getHeight(), side});
          }
          ByteArrayOutputStream sheetBytes = new ByteArrayOutputStream();
@@ -281,6 +329,36 @@ public final class BbModelImporter {
          sheetMarkPng = markBytes.toByteArray();
          sheet = new Tex(-1, "default", "default", sheetBytes.toByteArray(), sheetImage, side, side, 1);
          anySkinTexture = true;
+         }
+      }
+
+      // ---- tint mode: no mark and no skin texture, but Blockbench tints ----
+      // The texture the tinted faces use becomes the "default" skin; its mark is generated from those faces (docs/auto-mark.md), so the
+      // artist only has to tint. Every effect then becomes a variant, exactly like the _mark method.
+      boolean tintMode = false;
+      if (!markMode && !anySkinTexture) {
+         Map<Integer, Integer> tintedPerTexture = new LinkedHashMap<>();
+         for (JsonElement rawElement : arr(root, "elements")) {
+            if (!rawElement.isJsonObject() || !str(rawElement.getAsJsonObject(), "type", "cube").equals("cube")) {
+               continue;
+            }
+            JsonObject faceMap = obj(rawElement.getAsJsonObject(), "faces");
+            for (String direction : DIRECTIONS) {
+               JsonObject face = obj(faceMap, direction);
+               if (face.has("tint") && face.get("tint").isJsonPrimitive() && face.get("tint").getAsJsonPrimitive().isNumber() && face.get("tint").getAsInt() >= 0
+                  && face.has("texture") && face.get("texture").isJsonPrimitive() && face.get("texture").getAsJsonPrimitive().isNumber()) {
+                  tintedPerTexture.merge(face.get("texture").getAsInt(), 1, Integer::sum);
+               }
+            }
+         }
+         int best = tintedPerTexture.entrySet().stream().filter(entry -> entry.getKey() >= 0 && entry.getKey() < textures.size())
+            .max(Map.Entry.comparingByValue()).map(Map.Entry::getKey).orElse(-1);
+         if (best >= 0) {
+            Tex chosen = textures.get(best);
+            textures.set(best, new Tex(chosen.index(), chosen.name(), "default", chosen.png(), chosen.image(), chosen.uvW(), chosen.uvH(), chosen.frameTime()));
+            anySkinTexture = true;
+            tintMode = true;
+         }
       }
 
       // ---- effects ----
@@ -394,7 +472,9 @@ public final class BbModelImporter {
             boolean skinFace = markMode ? placed != null : (anySkinTexture ? tex.skinId() != null : true);
             JsonArray javaUv = new JsonArray();
             for (int k = 0; k < 4; k++) {
-               double divisor = k % 2 == 0 ? tex.uvW() : tex.uvH();
+               // Java Block projects keep every face UV in the project resolution; a per-texture uv_width left over from another
+               // format (e.g. 128 on a 16x16 project) is ignored by Blockbench, so it must be ignored here too. docs/uv-space.md
+               double divisor = format.equals("java_block") ? (k % 2 == 0 ? resW : resH) : (k % 2 == 0 ? tex.uvW() : tex.uvH());
                double fraction = uv.get(k).getAsDouble() / divisor;
                if (placed != null) {
                   double origin = k % 2 == 0 ? placed[0] : placed[1];
@@ -411,6 +491,9 @@ public final class BbModelImporter {
             } else {
                faceOut.addProperty("texture", "#t" + tex.index());
                staticUsed.add(tex.index());
+            }
+            if (face.has("tint") && face.get("tint").isJsonPrimitive() && face.get("tint").getAsJsonPrimitive().isNumber() && face.get("tint").getAsInt() >= 0) {
+               faceOut.addProperty("cosmeticskin_tint", true); // dyeable face; PackGenerator builds the dye model from it (docs/dyeing.md)
             }
             int faceRotation = (int)num(face, "rotation", 0);
             if (faceRotation != 0) {
@@ -436,6 +519,10 @@ public final class BbModelImporter {
          Tex tex = textures.get(index);
          String textureId = id + "_" + sanitize(tex.name());
          stage.files.put("textures/" + textureId + ".png", tex.png());
+         if (tex.image().getHeight() > tex.image().getWidth() && tex.image().getHeight() % tex.image().getWidth() == 0) {
+            // A vertical strip of frames is an animated texture; without this file Minecraft would stretch the whole strip over the face.
+            stage.files.put("textures/" + textureId + ".png.mcmeta", ("{\"animation\":{\"frametime\":" + tex.frameTime() + "}}\n").getBytes(StandardCharsets.UTF_8));
+         }
          modelTextures.addProperty("t" + index, pack + ":" + textureId);
       }
       model.add("textures", modelTextures);
@@ -471,13 +558,13 @@ public final class BbModelImporter {
          variants.addAll(cfg.variants());
       } else if (declaredVariants.size() > 0) {
          declaredVariants.forEach(v -> variants.add(v.getAsString()));
-      } else if (markMode) {
+      } else if (markMode || tintMode) {
          // empty = every skin the registry knows for this model: default plus every built-in and custom effect
       } else {
          variants.addAll(skins.keySet().stream().sorted().toList());
          variants.addAll(effectNames);
       }
-      if (variants.isEmpty() && !markMode) {
+      if (variants.isEmpty() && !markMode && !tintMode) {
          throw new IOException("no skin variants to expose");
       }
 
@@ -497,12 +584,13 @@ public final class BbModelImporter {
 
    // ------------------------------------------------------------------ helpers
 
-   private static String packName(Path root, Path file, List<String> warnings) {
+   private static String packName(Path root, Path file, boolean typeFolder, List<String> warnings) {
       Path relative = root.relativize(file);
-      if (relative.getNameCount() < 2) {
+      int packLevel = typeFolder ? 1 : 0; // hats/<pack>/x.bbmodel: the type folder is not the pack
+      if (relative.getNameCount() < packLevel + 2) {
          return "imported";
       }
-      String raw = relative.getName(0).toString();
+      String raw = relative.getName(packLevel).toString();
       String pack = sanitize(raw);
       if (!pack.equals(raw)) {
          warnings.add("Folder '" + raw + "' was normalised to pack name '" + pack + "'.");
@@ -528,6 +616,13 @@ public final class BbModelImporter {
          }
       }
       throw new IOException(description + " has no embedded image. In Blockbench use Save so textures are embedded, or place the PNG next to the .bbmodel");
+   }
+
+   /** True for an animation strip: power-of-two width, height a whole number (at least 2) of squares. */
+   private static boolean isFrameStrip(BufferedImage image) {
+      int w = image.getWidth();
+      int h = image.getHeight();
+      return w > 0 && h > w && h % w == 0;
    }
 
    private static void validateSkinDimensions(Tex tex) throws IOException {
